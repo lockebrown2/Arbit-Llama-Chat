@@ -56,7 +56,15 @@ def chat_with_llama(message, history, api_key, role_preset, system_prompt):
     messages.append({"role": "system", "content": system_prompt.strip()})
 
   for msg in history:
-    messages.append({"role": msg["role"], "content": msg["content"]})
+    # Handle Gradio 6 content blocks if present, or plain strings
+    content = msg["content"]
+    if isinstance(content, list):
+      content = "".join(
+          part.get("text", "") if isinstance(part, dict) else str(part)
+          for part in content
+      )
+    messages.append({"role": msg["role"], "content": content})
+
   messages.append({"role": "user", "content": message})
 
   try:
@@ -98,7 +106,6 @@ with gr.Blocks() as demo:
 
   gr.ChatInterface(
       fn=chat_with_llama,
-      type="messages",
       title="Llama 3.1 8B Chat",
       additional_inputs=[api_key_input, role_dropdown, system_prompt_input],
       additional_inputs_accordion=settings_accordion,
