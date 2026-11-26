@@ -83,7 +83,7 @@ def chat_with_llama(message, history, api_key, role_preset, system_prompt):
       resp = client.post(endpoint_url, headers=headers, json=payload)
       resp.raise_for_status()
       data = resp.json()
-      return data["choices"]["message"]["content"]
+      return data["choices"][0]["message"]["content"]
   except httpx.HTTPStatusError as e:
     raise gr.Error(f"API Error ({e.response.status_code}): {e.response.text}")
   except Exception as e:
