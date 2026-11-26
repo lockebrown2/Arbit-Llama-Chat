@@ -1,9 +1,12 @@
 import os
 import gradio as gr
-from openai import OpenAI
+import httpx
 
-API_BASE_URL = os.environ.get("API_BASE_URL")
-MODEL_NAME = os.environ.get("MODEL_NAME", "llama-3.1-8b")
+API_BASE_URL = (
+    os.environ.get("API_BASE_URL")
+    or "https://api.market"
+).strip()
+MODEL_NAME = (os.environ.get("MODEL_NAME") or "llama-3.1-8b").strip()
 
 ROLE_PRESETS = {
     "Concise Assistant": (
@@ -46,17 +49,15 @@ def update_system_prompt(selected_role):
 def chat_with_llama(message, history, api_key, role_preset, system_prompt):
   if not api_key or not api_key.strip():
     raise gr.Error(
-        "Please enter your API key in the 'API & Role Settings' section below."
+        "Please enter your API.market key in the 'API & Role Settings' section"
+        " below."
     )
-
-  client = OpenAI(base_url=API_BASE_URL, api_key=api_key.strip())
 
   messages = []
   if system_prompt and system_prompt.strip():
     messages.append({"role": "system", "content": system_prompt.strip()})
 
   for msg in history:
-    # Handle Gradio 6 content blocks if present, or plain strings
     content = msg["content"]
     if isinstance(content, list):
       content = "".join(
@@ -67,21 +68,34 @@ def chat_with_llama(message, history, api_key, role_preset, system_prompt):
 
   messages.append({"role": "user", "content": message})
 
+  # Ensure exact endpoint URL
+  endpoint_url = f"{API_BASE_URL.rstrip('/')}/chat/completions"
+
+  headers = {
+      "Content-Type": "application/json",
+      "x-api-market-key": api_key.strip(),
+  }
+
+  payload = {"model": MODEL_NAME, "messages": messages, "stream": False}
+
   try:
-    response = client.chat.completions.create(
-        model=MODEL_NAME, messages=messages, stream=False
-    )
-    return response.choices.message.content
+    with httpx.Client(timeout=60.0) as client:
+      resp = client.post(endpoint_url, headers=headers, json=payload)
+      resp.raise_for_status()
+      data = resp.json()
+      return data["choices"]["message"]["content"]
+  except httpx.HTTPStatusError as e:
+    raise gr.Error(f"API Error ({e.response.status_code}): {e.response.text}")
   except Exception as e:
-    raise gr.Error(f"API Request Failed: {str(e)}")
+    raise gr.Error(f"Request Failed: {str(e)}")
 
 
 with gr.Blocks() as demo:
   with gr.Accordion("API & Role Settings", open=True) as settings_accordion:
     api_key_input = gr.Textbox(
-        label="API Key",
+        label="API.market Key (x-api-market-key)",
         type="password",
-        placeholder="sk-...",
+        placeholder="Enter your x-api-market-key...",
         info="Required. Used only for your current browser session.",
     )
     with gr.Row():
