@@ -1,3 +1,4 @@
+import json
 import os
 import gradio as gr
 import httpx
@@ -76,16 +77,33 @@ def chat_with_llama(message, history, api_key, role_preset, system_prompt):
       "x-api-market-key": api_key.strip(),
   }
 
-  payload = {"model": MODEL_NAME, "messages": messages, "stream": False}
+  payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
 
   try:
+    partial = ""
     with httpx.Client(timeout=60.0) as client:
-      resp = client.post(endpoint_url, headers=headers, json=payload)
-      resp.raise_for_status()
-      data = resp.json()
-      return data["choices"][0]["message"]["content"]
-  except httpx.HTTPStatusError as e:
-    raise gr.Error(f"API Error ({e.response.status_code}): {e.response.text}")
+      with client.stream(
+          "POST", endpoint_url, headers=headers, json=payload
+      ) as resp:
+        if resp.status_code >= 400:
+          resp.read()
+          raise gr.Error(f"API Error ({resp.status_code}): {resp.text}")
+        for line in resp.iter_lines():
+          if not line.startswith("data:"):
+            continue
+          data = line[5:].strip()
+          if data == "[DONE]":
+            break
+          try:
+            chunk = json.loads(data)
+            delta = chunk["choices"][0].get("delta", {}).get("content")
+          except (ValueError, KeyError, IndexError):
+            continue
+          if delta:
+            partial += delta
+            yield partial
+  except gr.Error:
+    raise
   except Exception as e:
     raise gr.Error(f"Request Failed: {str(e)}")
 
