@@ -109,12 +109,17 @@ def chat_with_llama(message, history, api_key, role_preset, system_prompt):
 
 
 with gr.Blocks() as demo:
+  saved_key = gr.BrowserState(
+      "",
+      storage_key="arbit_api_market_key",
+      secret=os.environ.get("BROWSER_STATE_SECRET", "arbit-llama-chat"),
+  )
   with gr.Accordion("API & Role Settings", open=True) as settings_accordion:
     api_key_input = gr.Textbox(
         label="API.market Key (x-api-market-key)",
         type="password",
         placeholder="Enter your x-api-market-key...",
-        info="Required. Used only for your current browser session.",
+        info="Required. Saved in this browser only, so you do not need to re-enter it.",
     )
     with gr.Row():
       role_dropdown = gr.Dropdown(
@@ -129,6 +134,9 @@ with gr.Blocks() as demo:
           lines=2,
           scale=2,
       )
+
+  demo.load(lambda k: k, inputs=saved_key, outputs=api_key_input)
+  api_key_input.change(lambda k: k, inputs=api_key_input, outputs=saved_key)
 
   role_dropdown.change(
       fn=update_system_prompt,
