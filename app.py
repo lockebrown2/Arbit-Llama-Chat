@@ -108,7 +108,29 @@ def chat_with_llama(message, history, api_key, role_preset, system_prompt):
     raise gr.Error(f"Request Failed: {str(e)}")
 
 
-with gr.Blocks() as demo:
+REFOCUS_JS = """
+() => {
+  let target = null;
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && e.target.tagName === "TEXTAREA") {
+      target = e.target;
+    }
+  }, true);
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (target && r.target === target && !target.disabled) {
+        const t = target;
+        target = null;
+        setTimeout(() => t.focus(), 0);
+      }
+    }
+  }).observe(document.body, {
+    subtree: true, attributes: true, attributeFilter: ["disabled"],
+  });
+}
+"""
+
+with gr.Blocks(js=REFOCUS_JS) as demo:
   saved_key = gr.BrowserState(
       "",
       storage_key="arbit_api_market_key",
