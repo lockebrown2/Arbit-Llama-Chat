@@ -103,7 +103,7 @@ async def chat(request: Request):
       return _error(e.status, e.message, e.code)
     endpoint_url = f"{TRIAL_BASE_URL}/chat/completions"
     headers = {"Content-Type": "application/json", TRIAL_SECRET_HEADER: TRIAL_SECRET,
-               TRIAL_USER_HEADER: "chat-trial"}
+               TRIAL_USER_HEADER: "chat-trial-" + api_key[-8:]}  # its own rate limit per trial
   else:
     endpoint_url = f"{API_BASE_URL.rstrip('/')}/chat/completions"
     headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
