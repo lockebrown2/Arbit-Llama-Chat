@@ -184,6 +184,11 @@
   </section>
 </main>
 <script>
+// Visitor analytics (no cookies): page views and sent messages go to the Arbit collector on agent.arbitapi.com.
+function hit(kind, detail) {
+  try { navigator.sendBeacon("https://agent.arbitapi.com/api/hit", JSON.stringify({path: location.pathname, ref: document.referrer, kind, detail})); } catch (e) {}
+}
+hit("view");
 const PRESETS = {
   "Concise Assistant": "You are a helpful, concise assistant. Give clear, direct answers without unnecessary filler.",
   "Expert Editor": "You are an expert editor. Improve clarity, grammar, flow, and tone while preserving the author's original voice. Briefly explain major edits.",
@@ -311,6 +316,7 @@ async function submit() {
   controller = new AbortController();
   setBusy(true);
   let reply = "";
+  hit("chat_message", /^trial-/.test(getKey()) ? "trial" : "key");
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
