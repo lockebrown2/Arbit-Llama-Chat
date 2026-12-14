@@ -1,6 +1,8 @@
 """5 Credit Trial: a visitor without an API key gets a trial key worth TRIAL_CREDITS messages, one key per network
 (client IP) per TRIAL_HOURS. Keys and their counts live in Postgres (DATABASE_URL), so a redeploy does not hand out
-fresh trials; without DATABASE_URL, or without TRIAL_BASE_URL, there are no trials."""
+fresh trials; without DATABASE_URL, or without TRIAL_BASE_URL, there are no trials. Trial records (a hashed IP and a
+usage count) are deleted TRIAL_RETENTION_DAYS after they were created."""
+import asyncio
 import hashlib
 import os
 import secrets
@@ -9,9 +11,11 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 TRIAL_CREDITS = max(1, int(os.getenv("TRIAL_CREDITS", "5")))
 TRIAL_HOURS = max(1, int(os.getenv("TRIAL_HOURS", "72")))
 TRIALS_PER_IP = max(1, int(os.getenv("TRIALS_PER_IP", "1")))
+TRIAL_RETENTION_DAYS = max(1, int(os.getenv("TRIAL_RETENTION_DAYS", "30")))
 PREFIX = "trial-"
 
 pool = None
+_purger = None
 
 
 class TrialError(Exception):
@@ -44,13 +48,38 @@ async def start():
         key_hash text PRIMARY KEY, ip_hash text NOT NULL, created timestamptz NOT NULL DEFAULT now(),
         used int NOT NULL DEFAULT 0)""")
     await pool.execute("CREATE INDEX IF NOT EXISTS chat_trial_keys_ip ON chat_trial_keys (ip_hash, created)")
-    print(f"trial: on ({TRIAL_CREDITS} credits, {TRIALS_PER_IP} per IP per {TRIAL_HOURS}h)")
+    print(f"trial: on ({TRIAL_CREDITS} credits, {TRIALS_PER_IP} per IP per {TRIAL_HOURS}h, "
+          f"records kept {TRIAL_RETENTION_DAYS} days)", flush=True)
+    global _purger
+    _purger = asyncio.create_task(_purge_loop())
   except Exception as e:  # noqa: BLE001
     pool = None
     print(f"trial: off, could not use the database: {type(e).__name__}: {e}")
 
 
+async def purge() -> int:
+  """Delete trial records older than TRIAL_RETENTION_DAYS; how many went."""
+  if pool is None:
+    return 0
+  done = await pool.execute("DELETE FROM chat_trial_keys WHERE created < now() - make_interval(days => $1)",
+                            TRIAL_RETENTION_DAYS)
+  return int(done.split()[-1])
+
+
+async def _purge_loop():
+  while True:
+    try:
+      n = await purge()
+      if n:
+        print(f"trial: deleted {n} records older than {TRIAL_RETENTION_DAYS} days", flush=True)
+    except Exception as e:  # noqa: BLE001 - try again next round
+      print(f"trial: purge failed: {type(e).__name__}: {e}", flush=True)
+    await asyncio.sleep(6 * 3600)
+
+
 async def stop():
+  if _purger is not None:
+    _purger.cancel()
   if pool is not None:
     await pool.close()
 
