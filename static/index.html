@@ -75,6 +75,16 @@
   .stop{background:transparent;color:var(--bad);border:1px solid #6b2b2b}
   .banner{display:none;max-width:780px;margin:0 auto 14px;background:#1a2340;border:1px solid #2f3a66;border-radius:10px;padding:10px 14px;font-size:13px}
   .banner.show{display:block}
+  .tourbtn{display:block;width:100%;padding:8px 10px;color:var(--acc);border-color:#2c3a66}
+  .tourbtn:hover{background:#151b2e}
+  .tour-block{position:fixed;inset:0;z-index:49}
+  .tour-spot{position:fixed;z-index:50;border-radius:10px;box-shadow:0 0 0 9999px rgba(5,7,12,.72);outline:2px solid var(--acc);transition:all .2s ease;pointer-events:none}
+  .tour-card{position:fixed;z-index:51;width:300px;max-width:calc(100vw - 16px);background:var(--panel);border:1px solid #2c3a66;border-radius:12px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+  .tour-card h3{margin:0 0 6px;font-size:14px}
+  .tour-card p{margin:0 0 12px;color:#c3c9d8;font-size:13px}
+  .tour-card .nav{display:flex;align-items:center;gap:8px}
+  .tour-card .nav .count{color:var(--muted);font-size:12px;margin-right:auto}
+  .tour-card .nav button{padding:6px 12px;font-size:12px}
   @media (max-width:860px){
     main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
     aside{border-right:0;border-bottom:1px solid var(--line);max-height:48vh;gap:12px}
@@ -117,6 +127,7 @@
     <div class="field collapsible">
       <label for="system">System prompt</label>
       <textarea id="system" placeholder="Optional instructions for the assistant"></textarea>
+      <button class="ghost tourbtn" id="tourBtn" type="button">Quick Guide</button>
     </div>
     <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API on API.market.</div>
   </aside>
@@ -322,6 +333,61 @@ $("newChat").addEventListener("click", () => {
   history = []; thread.innerHTML = ""; examples.style.display = ""; input.focus();
 });
 input.focus();
+
+// Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
+const TOUR = [
+  ["apiKey", "1. Add your API key", "Paste your API.market key here. It is saved in this browser only, so you enter it once. No key yet? Use Get a key below the box."],
+  ["role", "2. Pick a role", "Presets change how the assistant answers: concise, editor, translator, and a few with personality. Choose Custom to write your own."],
+  ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
+  ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
+  ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes."],
+  ["newChat", "6. Start over", "New chat clears the conversation. Your key, role and system prompt stay."]
+];
+let tourAt = -1;
+const tourEl = (i) => { const e = $(TOUR[i][0]); return e && e.offsetParent !== null ? (TOUR[i][0] === "apiKey" ? e.closest(".field") : e) : null; };
+function tourShow(i, dir = 1) {
+  while (i >= 0 && i < TOUR.length && !tourEl(i)) i += dir;
+  if (i < 0 || i >= TOUR.length) return tourEnd();
+  tourAt = i;
+  const el = tourEl(i), [, title, text] = TOUR[i];
+  el.scrollIntoView({block: "nearest"});
+  const r = el.getBoundingClientRect(), pad = 6;
+  const spot = $("tour-spot"), card = $("tour-card");
+  Object.assign(spot.style, {left: r.left - pad + "px", top: r.top - pad + "px", width: r.width + pad * 2 + "px", height: r.height + pad * 2 + "px"});
+  const shown = TOUR.map((_, j) => j).filter((j) => tourEl(j));
+  card.innerHTML = `<h3>${esc(title)}</h3><p>${esc(text)}</p><div class="nav"><span class="count">${shown.indexOf(i) + 1} of ${shown.length}</span>` +
+    `<button class="ghost" id="tour-skip" type="button">Close</button>` + (shown[0] !== i ? `<button class="ghost" id="tour-back" type="button">Back</button>` : "") +
+    `<button class="btn" id="tour-next" type="button">${i === shown[shown.length - 1] ? "Done" : "Next"}</button></div>`;
+  const W = Math.min(300, innerWidth - 16), H = card.offsetHeight, vw = innerWidth, vh = innerHeight;
+  let x = r.right + 16, y = r.top;
+  if (x + W > vw - 8) x = r.left - W - 16;
+  if (x < 8) { x = Math.min(Math.max(8, r.left), vw - W - 8); y = r.bottom + 12; if (y + H > vh - 8) y = r.top - H - 12; }
+  if (r.height > vh * 0.6) y = Math.max(8, r.top + 40);
+  card.style.left = x + "px"; card.style.top = Math.min(Math.max(8, y), vh - H - 8) + "px";
+  $("tour-skip").onclick = tourEnd;
+  $("tour-next").onclick = () => tourShow(i + 1, 1);
+  if ($("tour-back")) $("tour-back").onclick = () => tourShow(i - 1, -1);
+}
+function tourStart() {
+  if (tourAt >= 0) return;
+  aside.classList.remove("collapsed");
+  document.body.insertAdjacentHTML("beforeend", '<div class="tour-block" id="tour-block"></div><div class="tour-spot" id="tour-spot"></div><div class="tour-card" id="tour-card" role="dialog" aria-label="Quick Guide"></div>');
+  $("tour-block").onclick = tourEnd;
+  tourShow(0);
+}
+function tourEnd() {
+  tourAt = -1;
+  ["tour-block", "tour-spot", "tour-card"].forEach((id) => $(id)?.remove());
+}
+$("tourBtn").addEventListener("click", tourStart);
+addEventListener("keydown", (e) => {
+  if (tourAt < 0) return;
+  e.stopPropagation();
+  if (e.key === "Escape") tourEnd();
+  else if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); tourShow(tourAt + 1, 1); }
+  else if (e.key === "ArrowLeft") tourShow(tourAt - 1, -1);
+}, true);
+addEventListener("resize", () => { if (tourAt >= 0) tourShow(tourAt); });
 </script>
 </body>
 </html>
