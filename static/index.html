@@ -22,6 +22,9 @@
   main{flex:1;min-height:0;display:grid;grid-template-columns:320px 1fr}
   aside{border-right:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:16px}
   .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600}
+  .voicerow{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .voicerow input[type=range]{flex:1;padding:0;border:0;background:transparent;accent-color:var(--acc)}
+  .voicerow span{font-size:12px;color:var(--muted);min-width:38px;text-align:right}
   .field .hint{font-size:12px;color:var(--muted);margin-top:6px}
   input,select,textarea{width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
   input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc)}
@@ -160,6 +163,15 @@
       <textarea id="system" placeholder="Optional instructions for the assistant"></textarea>
       <button class="ghost tourbtn" id="tourBtn" type="button">Quick Guide</button>
     </div>
+    <div class="field collapsible" id="voiceField" hidden>
+      <label for="voiceSel">Voice</label>
+      <select id="voiceSel"><option value="">Browser default</option></select>
+      <div class="voicerow">
+        <input type="range" id="voiceRate" min="0.6" max="1.6" step="0.05" aria-label="Speed">
+        <span id="voiceRateVal"></span>
+        <button class="ghost small" id="voicePreview" type="button">Preview</button>
+      </div>
+    </div>
     <div class="hist collapsible" id="hist">
       <div class="histbar"><span>History</span><button class="ghost small" id="clearHist" type="button">Clear history</button></div>
       <div id="histList"></div>
@@ -212,7 +224,7 @@ const EXAMPLES = [
   {t: "Translate", p: "Translate into Spanish and French: \"Thanks for your patience, your order ships tomorrow.\"", role: "Translator"},
   {t: "Get honest advice", p: "I want to quit my job to day-trade crypto full time. Thoughts?", role: "Blunt Best Friend"}
 ];
-const LS = {key: "arbit_chat_api_key", role: "arbit_chat_role", system: "arbit_chat_system", tts: "arbit_chat_tts"};
+const LS = {key: "arbit_chat_api_key", role: "arbit_chat_role", system: "arbit_chat_system", tts: "arbit_chat_tts", voice: "arbit_chat_voice", rate: "arbit_chat_rate"};
 const $ = (id) => document.getElementById(id);
 const role = $("role"), system = $("system"), input = $("input"),
       send = $("send"), thread = $("thread"), examples = $("examples"), scroller = $("scroll");
@@ -398,7 +410,7 @@ const voice = (() => {
     if (a.length && (a[a.length - 1] + " " + x).length < 220) a[a.length - 1] += " " + x; else a.push(x);
     return a;
   }, []).map((x) => x.trim()).filter(Boolean);
-  const label = (b, on) => { if (b) b.textContent = on ? "Stop" : "Listen"; };
+  const label = (b, on) => { if (b && b.textContent !== undefined) { if (on) { b.dataset.idle = b.textContent; b.textContent = "Stop"; } else if (b.dataset.idle) b.textContent = b.dataset.idle; } };
   v.stop = () => {
     if (!synth) return;
     synth.cancel(); label(v.speaking, false); v.speaking = null;
@@ -411,8 +423,9 @@ const voice = (() => {
     v.speaking = btn || true; label(btn, true);
     parts.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p);
-      u.rate = 1.05;
-      u.lang = document.documentElement.lang || navigator.language;
+      u.rate = v.rate;
+      const vo = v.voice();
+      if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
       if (i === parts.length - 1) u.onend = u.onerror = () => { if (v.speaking === (btn || true)) { label(btn, false); v.speaking = null; } };
       synth.speak(u);
     });
@@ -450,6 +463,38 @@ const voice = (() => {
     v.rec = rec; mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = "Stop listening";
   }
   if (v.stt) { mic.hidden = false; mic.onclick = () => v.rec ? v.stopMic() : startMic(); }
+  // Voice and speed: the voices installed on this device (they load late in Chrome, hence voiceschanged).
+  // Voices in the visitor's language come first; the choice and speed are saved in this browser.
+  const sel = $("voiceSel"), rate = $("voiceRate"), rateVal = $("voiceRateVal");
+  v.rate = Math.min(1.6, Math.max(0.6, parseFloat(localStorage.getItem(LS.rate)) || 1.05));
+  v.voice = () => (synth.getVoices() || []).find((x) => x.voiceURI === sel.value) || null;
+  function fillVoices() {
+    const all = synth.getVoices() || [];
+    if (!all.length) return;
+    const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
+    const mine = (x) => x.lang.toLowerCase().startsWith(lang);
+    const sorted = [...all].sort((a, b) => (mine(b) - mine(a)) || a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
+    const want = localStorage.getItem(LS.voice) || "";
+    sel.innerHTML = '<option value="">Browser default</option>';
+    let group = null, last = "";
+    for (const x of sorted) {
+      const g = mine(x) ? "Your language" : "Other languages";
+      if (g !== last) { group = document.createElement("optgroup"); group.label = g; sel.append(group); last = g; }
+      const o = document.createElement("option");
+      o.value = x.voiceURI; o.textContent = `${x.name.replace(/^(Microsoft|Google)\s+/, "").replace(/\s+-\s+.*$/, "")} (${x.lang})`;
+      group.append(o);
+    }
+    sel.value = all.some((x) => x.voiceURI === want) ? want : "";
+  }
+  function showRate() { rate.value = v.rate; rateVal.textContent = v.rate.toFixed(2).replace(/0$/, "") + "×"; }
+  if (v.tts) {
+    $("voiceField").hidden = false;
+    fillVoices(); synth.addEventListener?.("voiceschanged", fillVoices); showRate();
+    sel.onchange = () => { localStorage.setItem(LS.voice, sel.value); v.speak("Hi, this is how I will read replies.", $("voicePreview")); };
+    rate.oninput = () => { v.rate = +rate.value; localStorage.setItem(LS.rate, v.rate); showRate(); };
+    rate.onchange = () => v.speak("This is my reading speed.", $("voicePreview"));
+    $("voicePreview").onclick = () => v.speaking === $("voicePreview") ? v.stop() : v.speak("Hi, this is how I will read replies.", $("voicePreview"));
+  }
   if (v.tts) { spk.hidden = false; spk.onclick = () => v.setAuto(!v.auto); v.setAuto(localStorage.getItem(LS.tts) === "1"); }
   return v;
 })();
@@ -628,8 +673,9 @@ const TOUR = [
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
   ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, and the speaker to have replies read aloud."],
-  ["histList", "6. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
-  ["newChat", "7. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
+  ["voiceSel", "6. Pick a voice", "Choose the voice that reads replies aloud and its speed. The list shows the voices on your device; Preview plays a sample."],
+  ["histList", "7. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
+  ["newChat", "8. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
 ];
 let tourAt = -1;
 const tourEl = (i) => { const e = $(TOUR[i][0]); return e && e.offsetParent !== null ? e : null; };
