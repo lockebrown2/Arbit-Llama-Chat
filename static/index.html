@@ -35,6 +35,19 @@
   .ghost:hover{border-color:var(--acc)}
   .ghost.small{padding:6px 10px;font-size:12px;color:var(--muted)}
   .newchat{width:100%;color:var(--acc);border-color:#2f3a66}
+  .histbar{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:6px}
+  .histbar .ghost.small{padding:3px 8px;font-size:11px}
+  #histList{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:280px}
+  .hitem{display:flex;align-items:center;gap:8px;padding:9px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+  .hitem:last-child{border-bottom:0}
+  .hitem:hover,.hitem.sel{background:var(--panel)}
+  .hitem.sel{box-shadow:inset 2px 0 0 var(--acc)}
+  .hitem .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+  .hitem .m{flex:none;font-size:11px;color:var(--muted)}
+  .hitem .x{flex:none;background:none;border:0;color:var(--muted);padding:0 2px;font-size:14px;line-height:1;opacity:0}
+  .hitem:hover .x,.hitem .x:focus{opacity:1}
+  .hitem .x:hover{color:var(--bad)}
+  .histempty{padding:10px;font-size:12px;color:var(--muted)}
   .model{margin-top:auto;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px}
   section{min-width:0;min-height:0;display:flex;flex-direction:column}
   #scroll{flex:1;overflow:auto;padding:24px}
@@ -140,6 +153,10 @@
       <label for="system">System prompt</label>
       <textarea id="system" placeholder="Optional instructions for the assistant"></textarea>
       <button class="ghost tourbtn" id="tourBtn" type="button">Quick Guide</button>
+    </div>
+    <div class="hist collapsible" id="hist">
+      <div class="histbar"><span>History</span><button class="ghost small" id="clearHist" type="button">Clear history</button></div>
+      <div id="histList"></div>
     </div>
     <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API <a href="https://api.market/store/arbit-ai-api/llama" target="_blank" rel="noopener">Llama 3.1 8B LLM</a> on API.market.</div>
   </aside>
@@ -331,6 +348,7 @@ async function submit() {
     bubble.classList.remove("cursor");
     if (reply) { history.push({role: "assistant", content: reply}); bubble.innerHTML = md(reply); addTools(row, () => reply); }
     else if (!bubble.classList.contains("err")) { row.remove(); }
+    saveSession();
     controller = null;
     setBusy(false);
     input.focus();
@@ -347,8 +365,68 @@ input.addEventListener("keydown", (e) => {
 $("form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
 $("newChat").addEventListener("click", () => {
   if (controller) controller.abort();
-  history = []; thread.innerHTML = ""; examples.style.display = ""; input.focus();
+  history = []; curId = null; thread.innerHTML = ""; examples.style.display = ""; renderHistory(); input.focus();
 });
+
+// History: past chats, kept in this browser only (newest first, at most 50).
+const HKEY = "arbit_chat_sessions";
+let curId = null;
+const loadSessions = () => { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch { return []; } };
+const storeSessions = (all) => { try { localStorage.setItem(HKEY, JSON.stringify(all.slice(0, 50))); } catch {} };
+function saveSession() {
+  if (!history.length) return;
+  const all = loadSessions().filter(x => x.id !== curId);
+  curId = curId || Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const first = history.find(m => m.role === "user");
+  all.unshift({id: curId, title: (first ? first.content : "Chat").replace(/\s+/g, " ").slice(0, 80), updated: Date.now(),
+               role: role.value, system: system.value, messages: history});
+  storeSessions(all);
+  renderHistory();
+}
+function ago(t) {
+  const s = (Date.now() - t) / 1000;
+  return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
+}
+function renderHistory() {
+  const all = loadSessions(), list = $("histList");
+  $("clearHist").hidden = !all.length;
+  if (!all.length) { list.innerHTML = '<div class="histempty">Your chats will show up here.</div>'; return; }
+  list.innerHTML = all.map(x => `<div class="hitem${x.id === curId ? " sel" : ""}" data-id="${esc(x.id)}" title="${esc(x.title)}">
+    <span class="t">${esc(x.title)}</span><span class="m">${ago(x.updated)}</span>
+    <button class="x" type="button" aria-label="Delete chat" title="Delete chat">&times;</button></div>`).join("");
+}
+$("histList").addEventListener("click", (e) => {
+  const item = e.target.closest(".hitem"); if (!item) return;
+  const id = item.dataset.id;
+  if (e.target.closest(".x")) {
+    storeSessions(loadSessions().filter(x => x.id !== id));
+    if (id === curId) $("newChat").click(); else renderHistory();
+    return;
+  }
+  openSession(id);
+});
+function openSession(id) {
+  const x = loadSessions().find(s => s.id === id); if (!x) return;
+  if (controller) controller.abort();
+  curId = id; history = x.messages.slice();
+  if (PRESETS.hasOwnProperty(x.role)) role.value = x.role;
+  system.value = x.system ?? system.value;
+  localStorage.setItem(LS.role, role.value); localStorage.setItem(LS.system, system.value);
+  thread.innerHTML = "";
+  for (const m of history) {
+    const {row, bubble} = addMessage(m.role, m.content);
+    if (m.role === "assistant") { bubble.innerHTML = md(m.content); addTools(row, () => m.content); }
+  }
+  if (!history.length) examples.style.display = "";
+  renderHistory();
+  if (matchMedia("(max-width:860px)").matches) aside.classList.add("collapsed");
+  toBottom(); input.focus();
+}
+$("clearHist").addEventListener("click", () => {
+  if (!confirm("Clear your chat history? This removes every saved chat from this browser.")) return;
+  storeSessions([]); $("newChat").click();
+});
+renderHistory();
 input.focus();
 
 // Login: one window to enter, change or remove the API.market key. Sending without a key opens it and sends once a key is in.
@@ -451,7 +529,8 @@ const TOUR = [
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
   ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes."],
-  ["newChat", "6. Start over", "New chat clears the conversation. Your key, role and system prompt stay."]
+  ["histList", "6. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
+  ["newChat", "7. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
 ];
 let tourAt = -1;
 const tourEl = (i) => { const e = $(TOUR[i][0]); return e && e.offsetParent !== null ? e : null; };
