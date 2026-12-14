@@ -63,6 +63,14 @@ async def new_trial(request: Request):
     return _error(e.status, e.message, e.code)
 
 
+@app.post("/api/agent-ip")
+async def agent_ip(request: Request):
+  """The Arbit browser agent reports its address so its Standard browser can start more than one trial."""
+  if not trial.agent_report(request, request.headers.get("x-agent-secret", "")):
+    return _error(401, "Wrong or missing secret.")
+  return {"ok": True, "minutes": trial.AGENT_EXEMPT_MINUTES}
+
+
 @app.get("/api/trial")
 async def trial_status(request: Request):
   key = (request.headers.get("x-api-market-key") or "").strip()

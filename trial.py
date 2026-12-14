@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import os
 import secrets
+import time
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 TRIAL_CREDITS = max(1, int(os.getenv("TRIAL_CREDITS", "5")))
@@ -13,6 +14,14 @@ TRIAL_HOURS = max(1, int(os.getenv("TRIAL_HOURS", "72")))
 TRIALS_PER_IP = max(1, int(os.getenv("TRIALS_PER_IP", "1")))
 TRIAL_RETENTION_DAYS = max(1, int(os.getenv("TRIAL_RETENTION_DAYS", "30")))
 PREFIX = "trial-"
+# The Arbit browser agent's Standard browser runs in a Railway datacenter, so every agent task that opens this chat
+# shares one network. Addresses here are exempt from TRIALS_PER_IP: fixed ones in TRIAL_EXEMPT_IPS, and the agent's own
+# current address, which it reports (POST /api/agent-ip with AGENT_EXEMPT_SECRET) and which stays exempt for
+# AGENT_EXEMPT_MINUTES after the last report.
+TRIAL_EXEMPT_IPS = {ip.strip() for ip in os.getenv("TRIAL_EXEMPT_IPS", "").split(",") if ip.strip()}
+AGENT_EXEMPT_SECRET = os.getenv("AGENT_EXEMPT_SECRET", "").strip()
+AGENT_EXEMPT_MINUTES = max(1, int(os.getenv("AGENT_EXEMPT_MINUTES", "30")))
+_agent_ips: dict[str, float] = {}  # ip -> exempt until (epoch seconds)
 
 pool = None
 _purger = None
@@ -90,17 +99,36 @@ def client_ip(request) -> str:
   return ip.strip() or (request.client.host if request.client else "")
 
 
+def agent_report(request, secret: str) -> bool:
+  """The browser agent says: requests from my address are the agent's. True when the secret matches."""
+  if not AGENT_EXEMPT_SECRET or not secrets.compare_digest(secret.encode(), AGENT_EXEMPT_SECRET.encode()):
+    return False
+  now = time.time()
+  for k in [k for k, until in _agent_ips.items() if until < now]:
+    del _agent_ips[k]
+  ip = client_ip(request)
+  if ip not in _agent_ips:
+    print(f"trial: agent address {ip} exempt from the per-network limit", flush=True)
+  _agent_ips[ip] = now + AGENT_EXEMPT_MINUTES * 60
+  return True
+
+
+def exempt(ip: str) -> bool:
+  return ip in TRIAL_EXEMPT_IPS or _agent_ips.get(ip, 0) > time.time()
+
+
 async def mint(request) -> dict:
   if pool is None:
     raise TrialError(503, "trial_off", "The 5 Credit Trial is not available right now.")
-  ip = _h("ip:" + client_ip(request))
+  raw_ip = client_ip(request)
+  ip = _h("ip:" + raw_ip)
   key = PREFIX + secrets.token_urlsafe(24)
   async with pool.acquire() as c, c.transaction():
     await c.execute("SELECT pg_advisory_xact_lock(hashtext($1))", ip)  # two clicks at once still get one key
     used = await c.fetchval(
         "SELECT count(*) FROM chat_trial_keys WHERE ip_hash = $1 AND created > now() - make_interval(hours => $2)",
         ip, TRIAL_HOURS)
-    if used >= TRIALS_PER_IP:
+    if used >= TRIALS_PER_IP and not exempt(raw_ip):
       raise TrialError(429, "trial_ip_used",
                        f"A 5 Credit Trial was already used on this network in the last {TRIAL_HOURS} hours.")
     await c.execute("INSERT INTO chat_trial_keys (key_hash, ip_hash) VALUES ($1, $2)", _h(key), ip)
