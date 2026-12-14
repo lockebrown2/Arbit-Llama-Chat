@@ -1,5 +1,6 @@
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -7,11 +8,31 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
+import trial
+
 API_BASE_URL = (os.environ.get("API_BASE_URL") or "https://api.market").strip()
 MODEL_NAME = (os.environ.get("MODEL_NAME") or "llama-3.1-8b").strip()
 INDEX = Path(__file__).parent / "static" / "index.html"
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+# 5 Credit Trial messages skip API.market and go straight to the runpod-serverless service, which accepts
+# API.market's shared secret (TRIAL_SECRET in header TRIAL_SECRET_HEADER) and meters the caller named in TRIAL_USER_HEADER.
+TRIAL_BASE_URL = (os.environ.get("TRIAL_BASE_URL") or "").strip().rstrip("/")
+TRIAL_SECRET = (os.environ.get("TRIAL_SECRET") or "").strip()
+TRIAL_SECRET_HEADER = (os.environ.get("TRIAL_SECRET_HEADER") or "x-rapidapi-proxy-secret").strip()
+TRIAL_USER_HEADER = (os.environ.get("TRIAL_USER_HEADER") or "x-rapidapi-user").strip()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+  if TRIAL_BASE_URL and TRIAL_SECRET:
+    await trial.start()
+  else:
+    print("trial: off (no TRIAL_BASE_URL or TRIAL_SECRET)")
+  yield
+  await trial.stop()
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
 
 @app.get("/")
@@ -26,11 +47,29 @@ def health():
 
 @app.get("/api/config")
 def config():
-  return {"model": MODEL_NAME}
+  return {"model": MODEL_NAME, "trial": {"enabled": trial.enabled(), "credits": trial.TRIAL_CREDITS,
+                                         "hours": trial.TRIAL_HOURS}}
 
 
-def _error(status, message):
-  return JSONResponse({"error": message}, status_code=status)
+def _error(status, message, code=None):
+  return JSONResponse({"error": message, **({"code": code} if code else {})}, status_code=status)
+
+
+@app.post("/api/trial")
+async def new_trial(request: Request):
+  try:
+    return await trial.mint(request)
+  except trial.TrialError as e:
+    return _error(e.status, e.message, e.code)
+
+
+@app.get("/api/trial")
+async def trial_status(request: Request):
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  left = await trial.credits_left(key) if trial.is_trial(key) else None
+  if left is None:
+    return _error(404, "Not a trial key.", "trial_unknown")
+  return {"credits_left": left, "credits": trial.TRIAL_CREDITS}
 
 
 @app.post("/api/chat")
@@ -55,8 +94,19 @@ async def chat(request: Request):
   if not messages or messages[-1]["role"] != "user":
     return _error(400, "Send a message first.")
 
-  endpoint_url = f"{API_BASE_URL.rstrip('/')}/chat/completions"
-  headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
+  is_trial = trial.is_trial(api_key)
+  extra = {}
+  if is_trial:
+    try:
+      extra["X-Trial-Left"] = str(await trial.use_credit(api_key))
+    except trial.TrialError as e:
+      return _error(e.status, e.message, e.code)
+    endpoint_url = f"{TRIAL_BASE_URL}/chat/completions"
+    headers = {"Content-Type": "application/json", TRIAL_SECRET_HEADER: TRIAL_SECRET,
+               TRIAL_USER_HEADER: "chat-trial"}
+  else:
+    endpoint_url = f"{API_BASE_URL.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
   payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
@@ -67,12 +117,19 @@ async def chat(request: Request):
     )
   except httpx.HTTPError as e:
     await client.aclose()
+    if is_trial:
+      await trial.refund(api_key)
     return _error(502, f"Could not reach the model API: {e}")
 
   if upstream.status_code >= 400:
     text = (await upstream.aread()).decode(errors="replace")
     await upstream.aclose()
     await client.aclose()
+    if is_trial:
+      await trial.refund(api_key)
+      # the trial's own credentials failing is our problem, not the visitor's key
+      status = 502 if upstream.status_code in (401, 403) else upstream.status_code
+      return _error(status, f"The trial service returned an error ({upstream.status_code}). Try again shortly.")
     return _error(upstream.status_code, f"API error ({upstream.status_code}): {text[:500]}")
 
   async def relay():
@@ -98,7 +155,7 @@ async def chat(request: Request):
   return StreamingResponse(
       relay(),
       media_type="text/plain; charset=utf-8",
-      headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+      headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra},
   )
 
 

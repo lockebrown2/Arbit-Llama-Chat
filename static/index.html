@@ -12,10 +12,10 @@
   body{margin:0;font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,Roboto,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
   a{color:var(--acc)}
   header{padding:16px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex:none}
-  .logo{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700;letter-spacing:.14em;font-size:14px;text-transform:uppercase}
-  .logo i{width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:inline-block}
-  header h1{font-size:20px;margin:0;font-weight:700}
-  header h1 span{font-weight:400;color:var(--muted)}
+  .logo{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700;letter-spacing:.14em;font-size:17px;text-transform:uppercase}
+  .logo i{width:12px;height:12px;border-radius:3px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:inline-block}
+  header h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+  header h1 span{font-size:15px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:4px}
   header nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
   header nav a{color:var(--muted);text-decoration:none}
   header nav a:hover{color:var(--text)}
@@ -61,7 +61,7 @@
   .examples h2{font-size:30px;font-weight:800;color:var(--acc);margin:0 0 6px;text-align:center;letter-spacing:-.01em}
   .examples .sub{text-align:center;color:var(--muted);margin-bottom:22px}
   .pills{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
-  .pill{text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;color:inherit}
+  .pill{display:flex;flex-direction:column;justify-content:flex-start;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;color:inherit}
   .pill:hover{border-color:var(--acc);background:#171d2c}
   .pill b{display:block;font-size:13px;margin-bottom:4px}
   .pill span{display:block;font-size:12px;color:var(--muted);line-height:1.45}
@@ -73,9 +73,13 @@
   #input:focus{border:0}
   .composer .note{max-width:780px;margin:8px auto 0;font-size:11.5px;color:var(--muted);text-align:center}
   .stop{background:transparent;color:var(--bad);border:1px solid #6b2b2b}
-  .banner{display:none;max-width:780px;margin:0 auto 14px;background:#1a2340;border:1px solid #2f3a66;border-radius:10px;padding:10px 14px;font-size:13px}
+  .banner{display:none;max-width:780px;margin:0 auto 10px;background:#1a2340;border:1px solid #2f3a66;border-radius:10px;padding:10px 14px;font-size:13px}
   .banner.show{display:block}
   .loginbtn{width:100%;padding:10px 14px}
+  .trialrow{margin-top:18px;text-align:center}
+  .trialrow .sub{margin:8px 0 0;font-size:12px}
+  .trialbtn{padding:10px 22px;color:var(--acc);border-color:#2f3a66;font-weight:600}
+  .trialbtn:disabled{opacity:.6;cursor:default}
   .loginbtn.in{background:transparent;color:var(--text);border:1px solid #2c3a66;font-weight:500}
   .loginbtn.in:hover{background:#151b2e}
   .modal-bg{position:fixed;inset:0;z-index:60;background:rgba(5,7,12,.65);display:flex;align-items:center;justify-content:center;padding:16px}
@@ -137,19 +141,23 @@
       <textarea id="system" placeholder="Optional instructions for the assistant"></textarea>
       <button class="ghost tourbtn" id="tourBtn" type="button">Quick Guide</button>
     </div>
-    <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API on API.market.</div>
+    <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API <a href="https://api.market/store/arbit-ai-api/llama" target="_blank" rel="noopener">Llama 3.1 8B LLM</a> on API.market.</div>
   </aside>
   <section>
     <div id="scroll">
-      <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <div id="thread"></div>
       <div class="examples" id="examples">
         <h2>Try an Example</h2>
         <div class="sub">Pick one, or type your own message below.</div>
         <div class="pills" id="pills"></div>
+        <div class="trialrow" id="trialRow" hidden>
+          <button class="ghost trialbtn" id="trialBtn" type="button">5 Credit Trial</button>
+          <div class="sub">5 free messages. No sign-up, no card.</div>
+        </div>
       </div>
     </div>
     <div class="composer">
+      <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" placeholder="Message Arbit Chat"></textarea>
         <button class="btn" id="send" type="submit">Send</button>
@@ -195,7 +203,8 @@ system.addEventListener("input", () => localStorage.setItem(LS.system, system.va
 const aside = $("aside");
 if (matchMedia("(max-width:860px)").matches) aside.classList.add("collapsed");
 $("toggleSettings").addEventListener("click", () => aside.classList.toggle("collapsed"));
-fetch("/api/config").then(r => r.json()).then(c => { if (c.model) $("modelName").textContent = c.model; }).catch(() => {});
+let cfg = {trial: {}};
+fetch("/api/config").then(r => r.json()).then(c => { cfg = c; if (c.model) $("modelName").textContent = c.model; loginState(); }).catch(() => {});
 
 // Examples
 for (const ex of EXAMPLES) {
@@ -275,6 +284,7 @@ async function submit() {
   const text = input.value.trim();
   if (!text || controller) return;
   if (!getKey()) { loginWindow(true); return; }
+  if (isTrial() && trialLeft === 0) { usedUpWindow(); return; }
   input.value = ""; autosize();
   addMessage("user", text);
   history.push({role: "user", content: text});
@@ -292,11 +302,14 @@ async function submit() {
       signal: controller.signal
     });
     if (!res.ok) {
-      let msg = `Request failed (${res.status}).`;
-      try { msg = (await res.json()).error || msg; } catch {}
-      if (res.status === 401 || res.status === 403) setTimeout(() => loginWindow(false, "That API key was not accepted. Check it and try again."), 0);
+      let msg = `Request failed (${res.status}).`, code = "";
+      try { const j = await res.json(); msg = j.error || msg; code = j.code || ""; } catch {}
+      if (code === "trial_used_up") { trialLeft = 0; loginState(); setTimeout(usedUpWindow, 0); }
+      else if (code === "trial_unknown") { localStorage.removeItem(LS.key); loginState(); setTimeout(() => loginWindow(), 0); }
+      else if (!isTrial() && (res.status === 401 || res.status === 403)) setTimeout(() => loginWindow(false, "That API key was not accepted. Check it and try again."), 0);
       throw new Error(msg);
     }
+    if (isTrial() && res.headers.get("X-Trial-Left") !== null) { trialLeft = +res.headers.get("X-Trial-Left"); loginState(); }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     for (;;) {
@@ -321,6 +334,7 @@ async function submit() {
     controller = null;
     setBusy(false);
     input.focus();
+    if (reply && isTrial() && trialLeft === 0) setTimeout(usedUpWindow, 1200);
   }
 }
 
@@ -339,45 +353,96 @@ input.focus();
 
 // Login: one window to enter, change or remove the API.market key. Sending without a key opens it and sends once a key is in.
 const GET_KEY_URL = "https://api.market/store/arbit-ai-api";
+// 5 Credit Trial: a trial key ("trial-...") is kept like an API key; its messages are counted on the server.
+const isTrial = () => getKey().startsWith("trial-");
+let trialLeft = null;
+const trialOn = () => !!(cfg.trial && cfg.trial.enabled);
 function loginState() {
-  const k = getKey(), b = $("loginBtn");
-  b.textContent = k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
+  const k = getKey(), b = $("loginBtn"), t = isTrial();
+  b.textContent = t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
   b.classList.toggle("in", !!k);
-  $("keyBanner").classList.toggle("show", !k);
+  const banner = $("keyBanner");
+  banner.classList.toggle("show", !k || t);
+  banner.innerHTML = t
+    ? `5 Credit Trial: ${trialLeft ?? "…"} of ${cfg.trial.credits || 5} messages left. <a href="#" id="bannerLogin">Log in with your API key</a> for more.`
+    : `<a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.`;
+  $("bannerLogin").onclick = (e) => { e.preventDefault(); loginWindow(); };
+  $("trialRow").hidden = !!k || !trialOn();
+}
+async function refreshTrial() {
+  if (!isTrial()) { trialLeft = null; return; }
+  const r = await fetch("/api/trial", {headers: {"x-api-market-key": getKey()}}).catch(() => null);
+  if (r && r.status === 404) { localStorage.removeItem(LS.key); trialLeft = null; }
+  else if (r && r.ok) trialLeft = (await r.json()).credits_left;
+  loginState();
+}
+async function startTrial(btn, thenSend = false) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Starting your trial…";
+  const r = await fetch("/api/trial", {method: "POST"}).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  if (r && r.ok && j.key) {
+    localStorage.setItem(LS.key, j.key); trialLeft = j.credits_left; loginState(); closeModal();
+    if (thenSend && input.value.trim()) submit(); else input.focus();
+    return;
+  }
+  btn.disabled = false; btn.textContent = label;
+  if (j.code === "trial_ip_used") trialUsedHere();
+  else if ($("modal-msg")) $("modal-msg").textContent = j.error || "Could not start the trial. Try again.";
+  else showModal("5 Credit Trial", esc(j.error || "Could not start the trial. Try again."));
 }
 function closeModal() { $("modal-bg")?.remove(); }
-function loginWindow(thenSend = false, error = "") {
+function showModal(title, html) {
   closeModal();
-  const k = getKey();
-  document.body.insertAdjacentHTML("beforeend", `<div class="modal-bg" id="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="Login">
-    <h3>${k ? "Your API key" : "Login"}</h3>
-    <div class="p">${thenSend ? "Log in to send your message.<br><br>" : ""}
-      <input id="keyin" class="keyin" type="password" placeholder="Paste your API.market key" autocomplete="off" spellcheck="false">
-      <button id="keygo" class="btn opt" type="button">${k ? "Use this key" : "Log in"}</button>
-      ${k ? '<button id="keyout" class="ghost opt" type="button">Log out</button>' : ""}
-      <div class="or">or</div>
-      <a class="cta opt" href="${GET_KEY_URL}" target="_blank" rel="noopener">Choose a Plan</a>
-      <div class="sub">Choose a plan on API.market to get an API key. Your key is saved in this browser only.</div>
-    </div>
-    <div class="msg" id="modal-msg">${esc(error)}</div>
+  document.body.insertAdjacentHTML("beforeend", `<div class="modal-bg" id="modal-bg"><div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <h3>${esc(title)}</h3><div class="p">${html}</div><div class="msg" id="modal-msg"></div>
     <div class="nav"><button class="ghost" id="modal-close" type="button">Close</button></div>
   </div></div>`);
   $("modal-close").onclick = closeModal;
   $("modal-bg").onclick = (e) => { if (e.target.id === "modal-bg") closeModal(); };
+}
+const registerHtml = `<a class="cta opt" href="${GET_KEY_URL}" target="_blank" rel="noopener">Register on API.market</a>
+  <button id="haveKey" class="ghost opt" type="button">I have an API key</button>`;
+function usedUpWindow() {
+  showModal("You've used your 5 Credit Trial",
+    `Register for an API key on API.market for <b>100 more free credits</b>. No credit card required.<br><br>${registerHtml}`);
+  $("haveKey").onclick = () => loginWindow();
+}
+function trialUsedHere() {
+  showModal("5 Credit Trial already used",
+    `A 5 Credit Trial was already used on this network in the last ${cfg.trial.hours || 72} hours. ` +
+    `Register for an API key on API.market for <b>100 more free credits</b>. No credit card required.<br><br>${registerHtml}`);
+  $("haveKey").onclick = () => loginWindow();
+}
+function loginWindow(thenSend = false, error = "") {
+  const k = getKey(), real = k && !isTrial(), trial = !k && trialOn();
+  showModal(real ? "Your API key" : "Login",
+    `${thenSend ? "Log in to send your message.<br><br>" : ""}
+      <input id="keyin" class="keyin" type="password" placeholder="Paste your API.market key" autocomplete="off" spellcheck="false">
+      <button id="keygo" class="btn opt" type="button">${real ? "Use this key" : "Log in"}</button>
+      ${k ? `<button id="keyout" class="ghost opt" type="button">${real ? "Log out" : "End trial"}</button>` : ""}
+      ${trial ? `<div class="or">or</div><button id="trialgo" class="ghost opt trialbtn" type="button">5 Credit Trial</button>
+      <div class="sub">5 free messages. No sign-up, no card.</div>` : ""}
+      <div class="or">or</div>
+      <a class="cta opt" href="${GET_KEY_URL}" target="_blank" rel="noopener">Choose a Plan</a>
+      <div class="sub">Register on API.market for an API key with 100 free credits. Your key is saved in this browser only.</div>`);
+  $("modal-msg").textContent = error;
+  if ($("trialgo")) $("trialgo").onclick = () => startTrial($("trialgo"), thenSend);
   $("keyin").focus();
   $("keygo").onclick = () => {
     const v = $("keyin").value.trim();
     if (!v) { $("keyin").focus(); return; }
-    localStorage.setItem(LS.key, v); loginState(); closeModal();
+    localStorage.setItem(LS.key, v); trialLeft = null; loginState(); closeModal();
     if (thenSend && input.value.trim()) submit(); else input.focus();
   };
   $("keyin").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("keygo").click(); } };
   if ($("keyout")) $("keyout").onclick = () => { localStorage.removeItem(LS.key); loginState(); closeModal(); };
 }
 $("loginBtn").addEventListener("click", () => loginWindow());
-$("bannerLogin").addEventListener("click", (e) => { e.preventDefault(); loginWindow(); });
+$("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 loginState();
+refreshTrial();
 
 // Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
 const TOUR = [
