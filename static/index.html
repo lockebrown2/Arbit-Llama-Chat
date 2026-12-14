@@ -326,7 +326,7 @@ function setBusy(busy) {
   send.classList.toggle("stop", busy);
   send.type = busy ? "button" : "submit";
 }
-send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); controller.abort(); } });
+send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); controller.abort(); } else if (voice.auto) voice.unlock(); });
 
 async function submit() {
   const text = input.value.trim();
@@ -415,9 +415,18 @@ const voice = (() => {
     if (!synth) return;
     synth.cancel(); label(v.speaking, false); v.speaking = null;
   };
+  // Phones only let a page speak after speech was started from a tap; auto-read starts when a reply finishes,
+  // which is not a tap. So a silent utterance is spoken on the user's taps (speaker, mic, Send, Enter, or the first
+  // tap on the page), and later replies can be read without another tap.
+  let unlocked = false;
+  v.unlock = () => {
+    if (!synth || unlocked) return;
+    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlocked = true; } catch {}
+  };
   v.speak = (text, btn) => {
     if (!synth) return;
     v.stop();
+    try { synth.resume(); } catch {}
     const parts = pieces(plain(text));
     if (!parts.length) return;
     v.speaking = btn || true; label(btn, true);
@@ -435,6 +444,10 @@ const voice = (() => {
     spk.classList.toggle("on", on); spk.setAttribute("aria-pressed", on);
     spk.title = "Read replies aloud: " + (on ? "on" : "off");
     if (!on) v.stop();
+  };
+  v.hint = (text) => {
+    input.placeholder = text;
+    clearTimeout(v.hintTimer); v.hintTimer = setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 3500);
   };
   // Mobile browsers (iOS Safari, some Android Chrome) don't always fire onend after stop() or an error, which left
   // the mic "on" and made the next tap a no-op. So the session ends in one idempotent finish(), called from onend,
@@ -483,7 +496,7 @@ const voice = (() => {
     micSession = ms; v.rec = rec;
     mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = "Stop listening";
   }
-  if (v.stt) { mic.hidden = false; mic.onclick = () => micSession ? v.stopMic() : startMic(); }
+  if (v.stt) { mic.hidden = false; mic.onclick = () => { if (v.auto) v.unlock(); micSession ? v.stopMic() : startMic(); }; }
   // Voice and speed: the voices installed on this device (they load late in Chrome, hence voiceschanged).
   // Voices in the visitor's language come first; the choice and speed are saved in this browser.
   const sel = $("voiceSel"), rate = $("voiceRate"), rateVal = $("voiceRateVal");
@@ -516,7 +529,18 @@ const voice = (() => {
     rate.onchange = () => v.speak("This is my reading speed.", $("voicePreview"));
     $("voicePreview").onclick = () => v.speaking === $("voicePreview") ? v.stop() : v.speak("Hi, this is how I will read replies.", $("voicePreview"));
   }
-  if (v.tts) { spk.hidden = false; spk.onclick = () => v.setAuto(!v.auto); v.setAuto(localStorage.getItem(LS.tts) === "1"); }
+  if (v.tts) {
+    spk.hidden = false;
+    spk.onclick = () => {
+      v.setAuto(!v.auto);
+      if (v.auto) v.unlock();
+      v.hint(v.auto ? "Replies will be read aloud. Tap the speaker again to turn it off." : "Replies won't be read aloud.");
+    };
+    v.setAuto(localStorage.getItem(LS.tts) === "1");
+    const first = () => { if (v.auto) v.unlock(); };
+    document.addEventListener("pointerdown", first, {capture: true, once: true});
+    document.addEventListener("keydown", first, {capture: true, once: true});
+  }
   return v;
 })();
 
@@ -524,7 +548,7 @@ const voice = (() => {
 function autosize() { input.style.height = "34px"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
 input.addEventListener("input", autosize);
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (voice.auto) voice.unlock(); submit(); }
 });
 $("form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
 $("newChat").addEventListener("click", () => {
