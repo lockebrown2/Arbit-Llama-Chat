@@ -92,6 +92,7 @@
   .iconbtn:hover{color:var(--text);border-color:var(--line)}
   .iconbtn svg{width:18px;height:18px}
   .iconbtn.on{color:var(--acc);border-color:#2f3a66;background:#1a2340}
+  #hfBtn.on{color:var(--acc2);border-color:#1f5f56;background:#11302c}
   #micBtn.on{color:var(--bad);border-color:#6b2b2b;background:#2a1717;animation:pulse 1.2s ease-in-out infinite}
   @keyframes pulse{50%{box-shadow:0 0 0 4px rgba(248,113,113,.15)}}
   .stop{background:transparent;color:var(--bad);border:1px solid #6b2b2b}
@@ -197,6 +198,7 @@
         <textarea id="input" rows="1" placeholder="Message Arbit Chat"></textarea>
         <button class="iconbtn" id="micBtn" type="button" title="Speak your message" aria-label="Speak your message" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
         <button class="iconbtn" id="ttsBtn" type="button" title="Read replies aloud: off" aria-label="Read replies aloud" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>
+        <button class="iconbtn" id="hfBtn" type="button" title="Hands-free conversation: off" aria-label="Hands-free conversation" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/></svg></button>
         <button class="btn" id="send" type="submit">Send</button>
       </form>
       <div class="note">Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
@@ -381,7 +383,7 @@ async function submit() {
     bubble.classList.remove("cursor");
     if (reply) {
       history.push({role: "assistant", content: reply}); bubble.innerHTML = md(reply); addTools(row, () => reply);
-      if (voice.auto) voice.speak(reply, row.querySelector(".listen"));
+      if ((voice.auto || voice.handsFree) && !controller.signal.aborted) voice.speak(reply, row.querySelector(".listen"));
     }
     else if (!bubble.classList.contains("err")) { row.remove(); }
     saveSession();
@@ -410,6 +412,7 @@ const voice = (() => {
     if (a.length && (a[a.length - 1] + " " + x).length < 220) a[a.length - 1] += " " + x; else a.push(x);
     return a;
   }, []).map((x) => x.trim()).filter(Boolean);
+  const words = (t) => (t.toLowerCase().match(/[\p{L}\p{N}']+/gu) || []);
   const label = (b, on) => { if (b && b.textContent !== undefined) { if (on) { b.dataset.idle = b.textContent; b.textContent = "Stop"; } else if (b.dataset.idle) b.textContent = b.dataset.idle; } };
   v.stop = () => {
     if (!synth) return;
@@ -429,13 +432,15 @@ const voice = (() => {
     try { synth.resume(); } catch {}
     const parts = pieces(plain(text));
     if (!parts.length) return;
-    v.speaking = btn || true; label(btn, true);
+    const token = btn || {};
+    v.speaking = token; label(btn, true);
+    v.spokenWords = new Set(words(parts.join(" ")));
     parts.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p);
       u.rate = v.rate;
       const vo = v.voice();
       if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
-      if (i === parts.length - 1) u.onend = u.onerror = () => { if (v.speaking === (btn || true)) { label(btn, false); v.speaking = null; } };
+      if (i === parts.length - 1) u.onend = u.onerror = () => { if (v.speaking === token) { label(btn, false); v.speaking = null; } };
       synth.speak(u);
     });
   };
@@ -452,7 +457,24 @@ const voice = (() => {
   // Mobile browsers (iOS Safari, some Android Chrome) don't always fire onend after stop() or an error, which left
   // the mic "on" and made the next tap a no-op. So the session ends in one idempotent finish(), called from onend,
   // onerror, or a short timer after stop(); a new tap always gets a fresh recognizer.
+  //
+  // Hands-free: the mic reopens after every turn. A pause after speaking sends the message, the reply is read aloud,
+  // and the mic stays open meanwhile, so talking over a reply (or while it is written) stops it and becomes the next
+  // message. Words that match the reply being read are the speaker's echo and are ignored. Never saved: the mic only
+  // opens after a tap on the hands-free button.
+  const hf = $("hfBtn");
   let micSession = null;
+  v.handsFree = false; v.quiet = 0;
+  const busy = () => !!v.speaking || !!controller;
+  const isEcho = (t) => {
+    if (!v.speaking || !v.spokenWords) return false;
+    const w = words(t);
+    return !w.length || w.filter((x) => v.spokenWords.has(x)).length / w.length >= 0.6;
+  };
+  function interrupt() {
+    v.stop();
+    if (controller) controller.abort();
+  }
   function micOff() { mic.classList.remove("on"); mic.setAttribute("aria-pressed", "false"); mic.title = "Speak your message"; }
   v.stopMic = (discard = false) => {
     const ms = micSession;
@@ -461,6 +483,10 @@ const voice = (() => {
     try { ms.rec.stop(); } catch {}
     setTimeout(() => { if (micSession === ms) { try { ms.rec.abort(); } catch {} ms.finish(); } }, 800);
   };
+  async function sendWhenIdle() {
+    for (let i = 0; controller && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
+    if (!controller && input.value.trim()) submit();
+  }
   function startMic() {
     if (micSession) micSession.finish();
     const rec = new SR();
@@ -474,29 +500,65 @@ const voice = (() => {
       if (micSession === ms) { micSession = null; v.rec = null; micOff(); }
       rec.onresult = rec.onerror = rec.onend = null;
       if (!ms.discard) { input.value = (base + final).replace(/\s+$/, ""); autosize(); }
-      setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
+      if (v.handsFree) {
+        if (!ms.discard && final.trim()) sendWhenIdle().then(() => v.handsFree && !micSession && startMic());
+        else setTimeout(() => { if (v.handsFree && !micSession) startMic(); }, 250);
+      } else setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
     };
     rec.onresult = (e) => {
       if (ms.done) return;
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) final += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+        const t = e.results[i][0].transcript;
+        if (v.handsFree && isEcho(t)) continue;
+        if (v.handsFree && busy() && (e.results[i].isFinal || words(t).length >= 2)) interrupt();
+        if (e.results[i].isFinal) final += t; else interim += t;
       }
+      if (!final && !interim) return;
+      v.quiet = 0;
       input.value = base + final + interim; autosize();
       if (!interim && final) setTimeout(() => { if (micSession === ms) v.stopMic(); }, 1200);
     };
     rec.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") input.placeholder = "Microphone blocked. Allow it in your browser's site settings.";
-      else if (e.error === "no-speech") input.placeholder = "Didn't catch that. Press the mic and try again.";
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        input.placeholder = "Microphone blocked. Allow it in your browser's site settings.";
+        if (v.handsFree) setHandsFree(false, true);
+      } else if (e.error === "no-speech") {
+        if (!v.handsFree) input.placeholder = "Didn't catch that. Press the mic and try again.";
+        else if (!busy() && ++v.quiet >= 4) setHandsFree(false, true, "No speech heard. Hands-free paused.");
+      }
       setTimeout(ms.finish, 300);
     };
     rec.onend = () => ms.finish();
-    v.stop();
+    if (!v.handsFree) v.stop();
     try { rec.start(); } catch { return; }
     micSession = ms; v.rec = rec;
-    mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = "Stop listening";
+    mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = v.handsFree ? "Listening (tap to interrupt the reply)" : "Stop listening";
+    if (v.handsFree && !busy()) input.placeholder = "Listening… pause to send";
   }
-  if (v.stt) { mic.hidden = false; mic.onclick = () => { if (v.auto) v.unlock(); micSession ? v.stopMic() : startMic(); }; }
+  function setHandsFree(on, quiet = false, msg = "") {
+    v.handsFree = on; v.quiet = 0;
+    hf.classList.toggle("on", on); hf.setAttribute("aria-pressed", on);
+    hf.title = "Hands-free conversation: " + (on ? "on" : "off");
+    if (on) {
+      v.unlock();
+      v.hint("Hands-free on. Talk over a reply to interrupt.");
+      if (!micSession) startMic();
+    } else {
+      v.stopMic();
+      if (msg) v.hint(msg); else if (!quiet) v.hint("Hands-free off.");
+    }
+  }
+  v.setHandsFree = setHandsFree;
+  if (v.stt) {
+    mic.hidden = false;
+    mic.onclick = () => {
+      if (v.auto || v.handsFree) v.unlock();
+      if (v.handsFree) { if (busy()) interrupt(); else if (!micSession) startMic(); return; }  // tap = interrupt
+      micSession ? v.stopMic() : startMic();
+    };
+  }
+  if (v.stt && v.tts) { hf.hidden = false; hf.onclick = () => setHandsFree(!v.handsFree); }
   // Voice and speed: the voices installed on this device (they load late in Chrome, hence voiceschanged).
   // Voices in the visitor's language come first; the choice and speed are saved in this browser.
   const sel = $("voiceSel"), rate = $("voiceRate"), rateVal = $("voiceRateVal");
@@ -534,7 +596,7 @@ const voice = (() => {
     spk.onclick = () => {
       v.setAuto(!v.auto);
       if (v.auto) v.unlock();
-      v.hint(v.auto ? "Replies will be read aloud. Tap the speaker again to turn it off." : "Replies won't be read aloud.");
+      v.hint(v.auto ? "Replies will be read aloud." : "Replies won't be read aloud.");
     };
     v.setAuto(localStorage.getItem(LS.tts) === "1");
     const first = () => { if (v.auto) v.unlock(); };
@@ -717,7 +779,7 @@ const TOUR = [
   ["role", "2. Pick a role", "Presets change how the assistant answers: concise, editor, translator, and a few with personality. Choose Custom to write your own."],
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
-  ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, and the speaker to have replies read aloud."],
+  ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, the speaker to have replies read aloud, and the headset for a hands-free conversation: talk over a reply to interrupt it."],
   ["voiceSel", "6. Pick a voice", "Choose the voice that reads replies aloud and its speed. The list shows the voices on your device; Preview plays a sample."],
   ["histList", "7. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
   ["newChat", "8. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
