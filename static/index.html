@@ -333,7 +333,7 @@ async function submit() {
   if (!text || controller) return;
   if (!getKey()) { loginWindow(true); return; }
   if (isTrial() && trialLeft === 0) { usedUpWindow(); return; }
-  voice.stop(); voice.stopMic();
+  voice.stop(); voice.stopMic(true);
   input.value = ""; autosize();
   addMessage("user", text);
   history.push({role: "user", content: text});
@@ -436,33 +436,54 @@ const voice = (() => {
     spk.title = "Read replies aloud: " + (on ? "on" : "off");
     if (!on) v.stop();
   };
-  v.stopMic = () => { if (v.rec) v.rec.stop(); };
+  // Mobile browsers (iOS Safari, some Android Chrome) don't always fire onend after stop() or an error, which left
+  // the mic "on" and made the next tap a no-op. So the session ends in one idempotent finish(), called from onend,
+  // onerror, or a short timer after stop(); a new tap always gets a fresh recognizer.
+  let micSession = null;
+  function micOff() { mic.classList.remove("on"); mic.setAttribute("aria-pressed", "false"); mic.title = "Speak your message"; }
+  v.stopMic = (discard = false) => {
+    const ms = micSession;
+    if (!ms) return;
+    if (discard) ms.discard = true;
+    try { ms.rec.stop(); } catch {}
+    setTimeout(() => { if (micSession === ms) { try { ms.rec.abort(); } catch {} ms.finish(); } }, 800);
+  };
   function startMic() {
+    if (micSession) micSession.finish();
     const rec = new SR();
     rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
     const base = input.value ? input.value.replace(/\s*$/, " ") : "";
     let final = "";
+    const ms = {rec, discard: false, done: false};
+    ms.finish = () => {
+      if (ms.done) return;
+      ms.done = true;
+      if (micSession === ms) { micSession = null; v.rec = null; micOff(); }
+      rec.onresult = rec.onerror = rec.onend = null;
+      if (!ms.discard) { input.value = (base + final).replace(/\s+$/, ""); autosize(); }
+      setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
+    };
     rec.onresult = (e) => {
+      if (ms.done) return;
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
       }
       input.value = base + final + interim; autosize();
+      if (!interim && final) setTimeout(() => { if (micSession === ms) v.stopMic(); }, 1200);
     };
     rec.onerror = (e) => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") input.placeholder = "Microphone blocked. Allow it in your browser's site settings.";
       else if (e.error === "no-speech") input.placeholder = "Didn't catch that. Press the mic and try again.";
+      setTimeout(ms.finish, 300);
     };
-    rec.onend = () => {
-      v.rec = null; mic.classList.remove("on"); mic.setAttribute("aria-pressed", "false"); mic.title = "Speak your message";
-      input.value = (base + final).replace(/\s+$/, ""); autosize(); input.focus();
-      setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
-    };
+    rec.onend = () => ms.finish();
     v.stop();
     try { rec.start(); } catch { return; }
-    v.rec = rec; mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = "Stop listening";
+    micSession = ms; v.rec = rec;
+    mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = "Stop listening";
   }
-  if (v.stt) { mic.hidden = false; mic.onclick = () => v.rec ? v.stopMic() : startMic(); }
+  if (v.stt) { mic.hidden = false; mic.onclick = () => micSession ? v.stopMic() : startMic(); }
   // Voice and speed: the voices installed on this device (they load late in Chrome, hence voiceschanged).
   // Voices in the visitor's language come first; the choice and speed are saved in this browser.
   const sel = $("voiceSel"), rate = $("voiceRate"), rateVal = $("voiceRateVal");
@@ -508,7 +529,7 @@ input.addEventListener("keydown", (e) => {
 $("form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
 $("newChat").addEventListener("click", () => {
   if (controller) controller.abort();
-  voice.stop(); voice.stopMic();
+  voice.stop(); voice.stopMic(true);
   history = []; curId = null; thread.innerHTML = ""; examples.style.display = ""; renderHistory(); input.focus();
 });
 
