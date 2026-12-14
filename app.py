@@ -42,7 +42,7 @@ async def chat(request: Request):
 
   api_key = (request.headers.get("x-api-market-key") or "").strip()
   if not api_key:
-    return _error(401, "Enter your API.market key in Settings first.")
+    return _error(401, "Log in with your API.market key first.")
 
   messages = []
   system_prompt = (body.get("system") or "").strip()
