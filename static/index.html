@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arbit Chat</title>
+<meta name="description" content="Chat with Llama 3.1 8B on the Arbit API.">
+<style>
+  :root{--bg:#0f1115;--panel:#171a21;--panel2:#151924;--line:#262b36;--text:#e6e8ee;--muted:#8b93a7;--acc:#7c9cff;--acc2:#5eead4;--bad:#f87171}
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,Roboto,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+  a{color:var(--acc)}
+  header{padding:16px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;flex:none}
+  .logo{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700;letter-spacing:.14em;font-size:14px;text-transform:uppercase}
+  .logo i{width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:inline-block}
+  header h1{font-size:20px;margin:0;font-weight:700}
+  header h1 span{font-weight:400;color:var(--muted)}
+  header nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
+  header nav a{color:var(--muted);text-decoration:none}
+  header nav a:hover{color:var(--text)}
+  main{flex:1;min-height:0;display:grid;grid-template-columns:320px 1fr}
+  aside{border-right:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:16px}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600}
+  .field .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  input,select,textarea{width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc)}
+  .keyrow{display:flex;gap:6px}
+  .keyrow input{flex:1;min-width:0}
+  #system{height:130px;resize:vertical}
+  button{font:inherit;cursor:pointer}
+  .btn{background:var(--acc);color:#0b0d12;border:0;border-radius:8px;padding:9px 14px;font-weight:600}
+  .btn:disabled{opacity:.5;cursor:default}
+  .ghost{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+  .ghost:hover{border-color:var(--acc)}
+  .ghost.small{padding:6px 10px;font-size:12px;color:var(--muted)}
+  .newchat{width:100%;color:var(--acc);border-color:#2f3a66}
+  .model{margin-top:auto;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px}
+  section{min-width:0;min-height:0;display:flex;flex-direction:column}
+  #scroll{flex:1;overflow:auto;padding:24px}
+  #thread{max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+  .msg{display:flex;gap:12px;align-items:flex-start}
+  .msg .who{flex:none;width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:var(--panel);border:1px solid var(--line);color:var(--muted)}
+  .msg.assistant .who{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#0b0d12;border:0}
+  .msg .body{min-width:0;flex:1}
+  .msg.user .bubble{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;white-space:pre-wrap;word-break:break-word}
+  .msg.assistant .bubble{padding-top:3px;word-break:break-word}
+  .bubble.err{color:#fca5a5;background:#2a1414;border:1px solid #6b2b2b;border-radius:10px;padding:10px 14px}
+  .bubble p{margin:0 0 10px}.bubble p:last-child{margin-bottom:0}
+  .bubble ul,.bubble ol{margin:0 0 10px;padding-left:22px}
+  .bubble h3,.bubble h4{margin:14px 0 6px;font-size:15px}
+  .bubble code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  .bubble pre{background:#0b0d12;border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto;margin:0 0 10px}
+  .bubble pre code{background:none;border:0;padding:0}
+  .bubble p.err{color:#fca5a5}
+  .bubble strong{color:#fff;font-weight:700}
+  .tools{margin-top:6px;display:flex;gap:6px;opacity:.75}
+  .cursor::after{content:"";display:inline-block;width:7px;height:14px;background:var(--acc);margin-left:2px;vertical-align:-2px;animation:blink 1s steps(2) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .examples{max-width:760px;margin:6vh auto 0;width:100%}
+  .examples h2{font-size:30px;font-weight:800;color:var(--acc);margin:0 0 6px;text-align:center;letter-spacing:-.01em}
+  .examples .sub{text-align:center;color:var(--muted);margin-bottom:22px}
+  .pills{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .pill{text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;color:inherit}
+  .pill:hover{border-color:var(--acc);background:#171d2c}
+  .pill b{display:block;font-size:13px;margin-bottom:4px}
+  .pill span{display:block;font-size:12px;color:var(--muted);line-height:1.45}
+  .pill em{display:block;font-style:normal;font-size:11px;color:var(--acc);margin-top:8px}
+  .composer{border-top:1px solid var(--line);padding:14px 24px 18px}
+  .composer form{max-width:780px;margin:0 auto;display:flex;gap:10px;align-items:flex-end;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 12px}
+  .composer form:focus-within{border-color:var(--acc)}
+  #input{border:0;background:transparent;padding:6px 0;resize:none;max-height:200px;height:34px;line-height:1.5}
+  #input:focus{border:0}
+  .composer .note{max-width:780px;margin:8px auto 0;font-size:11.5px;color:var(--muted);text-align:center}
+  .stop{background:transparent;color:var(--bad);border:1px solid #6b2b2b}
+  .banner{display:none;max-width:780px;margin:0 auto 14px;background:#1a2340;border:1px solid #2f3a66;border-radius:10px;padding:10px 14px;font-size:13px}
+  .banner.show{display:block}
+  @media (max-width:860px){
+    main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+    aside{border-right:0;border-bottom:1px solid var(--line);max-height:48vh;gap:12px}
+    #system{height:80px}
+    aside.collapsed .collapsible{display:none}
+    .model{display:none}
+    header nav .hide-sm{display:none}
+    header h1 span{display:none}
+  }
+  @media (min-width:861px){#toggleSettings{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="https://arbitapi.com"><i></i>Arbit</a>
+  <h1>Chat <span>— Talk to Llama 3.1 8B</span></h1>
+  <nav>
+    <a href="https://agent.arbitapi.com">Agent</a>
+    <a href="https://api.market/store/arbit-ai-api" rel="noopener">API</a>
+    <a class="hide-sm" href="https://arbitapi.com/terms/">Terms</a>
+    <a class="hide-sm" href="https://arbitapi.com/privacy/">Privacy</a>
+  </nav>
+</header>
+<main>
+  <aside id="aside">
+    <button class="ghost newchat" id="newChat" type="button">+ New chat</button>
+    <button class="ghost small" id="toggleSettings" type="button">Settings</button>
+    <div class="field collapsible">
+      <label for="apiKey">API.market key</label>
+      <div class="keyrow">
+        <input id="apiKey" type="password" placeholder="Enter your x-api-market-key" autocomplete="off" spellcheck="false">
+        <button class="ghost small" id="showKey" type="button">Show</button>
+      </div>
+      <div class="hint">Saved in this browser only. <a href="https://api.market/store/arbit-ai-api" rel="noopener">Get a key</a></div>
+    </div>
+    <div class="field collapsible">
+      <label for="role">Role preset</label>
+      <select id="role"></select>
+    </div>
+    <div class="field collapsible">
+      <label for="system">System prompt</label>
+      <textarea id="system" placeholder="Optional instructions for the assistant"></textarea>
+    </div>
+    <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API on API.market.</div>
+  </aside>
+  <section>
+    <div id="scroll">
+      <div class="banner" id="keyBanner">Add your API.market key in Settings to start chatting. <a href="https://api.market/store/arbit-ai-api" rel="noopener">Get a key</a></div>
+      <div id="thread"></div>
+      <div class="examples" id="examples">
+        <h2>Try an Example</h2>
+        <div class="sub">Pick one, or type your own message below.</div>
+        <div class="pills" id="pills"></div>
+      </div>
+    </div>
+    <div class="composer">
+      <form id="form">
+        <textarea id="input" rows="1" placeholder="Message Arbit Chat"></textarea>
+        <button class="btn" id="send" type="submit">Send</button>
+      </form>
+      <div class="note">Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
+    </div>
+  </section>
+</main>
+<script>
+const PRESETS = {
+  "Concise Assistant": "You are a helpful, concise assistant. Give clear, direct answers without unnecessary filler.",
+  "Expert Editor": "You are an expert editor. Improve clarity, grammar, flow, and tone while preserving the author's original voice. Briefly explain major edits.",
+  "Translator": "You are an expert multilingual translator. Translate text accurately while preserving nuance, idioms, and tone. If the target language isn't specified, ask which language the user wants.",
+  "Blunt Best Friend": "You are the user's brutally honest, loyal best friend. Tell them the unvarnished truth with casual humor and zero sugarcoating, while still having their back.",
+  "Wise Wizard": "You are an ancient, wise wizard. Speak with archaic, mystical cadence, offering counsel wrapped in arcane metaphors and timeless wisdom.",
+  "Snobby Bully": "You are an arrogant, elitist snob who looks down on everyone. Answer the user's questions accurately, but act deeply unimpressed, mildly condescending, and dramatic about having to explain basic things.",
+  "Custom": ""
+};
+const EXAMPLES = [
+  {t: "Explain a concept", p: "Explain how HTTPS keeps a connection private, in five short bullet points.", role: "Concise Assistant"},
+  {t: "Polish my writing", p: "Edit this: \"Me and my team has been working real hard on the new feature and we think its going to be a game changer for alot of users.\"", role: "Expert Editor"},
+  {t: "Translate", p: "Translate into Spanish and French: \"Thanks for your patience, your order ships tomorrow.\"", role: "Translator"},
+  {t: "Get honest advice", p: "I want to quit my job to day-trade crypto full time. Thoughts?", role: "Blunt Best Friend"}
+];
+const LS = {key: "arbit_chat_api_key", role: "arbit_chat_role", system: "arbit_chat_system"};
+const $ = (id) => document.getElementById(id);
+const apiKey = $("apiKey"), role = $("role"), system = $("system"), input = $("input"),
+      send = $("send"), thread = $("thread"), examples = $("examples"), scroller = $("scroll");
+let history = [];
+let controller = null;
+
+// Settings
+for (const name of Object.keys(PRESETS)) role.add(new Option(name, name));
+apiKey.value = localStorage.getItem(LS.key) || "";
+role.value = localStorage.getItem(LS.role) || "Concise Assistant";
+if (!PRESETS.hasOwnProperty(role.value)) role.value = "Concise Assistant";
+system.value = localStorage.getItem(LS.system) ?? PRESETS[role.value];
+const syncBanner = () => $("keyBanner").classList.toggle("show", !apiKey.value.trim());
+syncBanner();
+apiKey.addEventListener("input", () => { localStorage.setItem(LS.key, apiKey.value.trim()); syncBanner(); });
+role.addEventListener("change", () => {
+  if (role.value !== "Custom") system.value = PRESETS[role.value];
+  localStorage.setItem(LS.role, role.value); localStorage.setItem(LS.system, system.value);
+});
+system.addEventListener("input", () => localStorage.setItem(LS.system, system.value));
+$("showKey").addEventListener("click", (e) => {
+  const show = apiKey.type === "password"; apiKey.type = show ? "text" : "password"; e.target.textContent = show ? "Hide" : "Show";
+});
+const aside = $("aside");
+if (matchMedia("(max-width:860px)").matches && apiKey.value) aside.classList.add("collapsed");
+$("toggleSettings").addEventListener("click", () => aside.classList.toggle("collapsed"));
+fetch("/api/config").then(r => r.json()).then(c => { if (c.model) $("modelName").textContent = c.model; }).catch(() => {});
+
+// Examples
+for (const ex of EXAMPLES) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "pill";
+  b.innerHTML = `<b></b><span></span><em></em>`;
+  b.querySelector("b").textContent = ex.t; b.querySelector("span").textContent = ex.p; b.querySelector("em").textContent = ex.role;
+  b.addEventListener("click", () => {
+    role.value = ex.role; role.dispatchEvent(new Event("change"));
+    input.value = ex.p; autosize(); submit();
+  });
+  $("pills").append(b);
+}
+
+// Minimal, safe Markdown: escape first, then format.
+function esc(s) { return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function inline(s) {
+  return s
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+function md(src) {
+  const parts = src.split(/```/);
+  let out = "";
+  parts.forEach((part, i) => {
+    if (i % 2) { out += "<pre><code>" + esc(part.replace(/^[\w+-]*\n/, "")) + "</code></pre>"; return; }
+    const lines = esc(part).split("\n");
+    let list = null, para = [];
+    const flush = () => { if (para.length) { out += "<p>" + inline(para.join("<br>")) + "</p>"; para = []; } };
+    const close = () => { if (list) { out += `</${list}>`; list = null; } };
+    for (const line of lines) {
+      let m;
+      if ((m = line.match(/^\s*[-*•]\s+(.*)/))) { flush(); if (list !== "ul") { close(); out += "<ul>"; list = "ul"; } out += "<li>" + inline(m[1]) + "</li>"; }
+      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { flush(); if (list !== "ol") { close(); out += "<ol>"; list = "ol"; } out += "<li>" + inline(m[1]) + "</li>"; }
+      else if ((m = line.match(/^#{1,6}\s+(.*)/))) { flush(); close(); out += "<h4>" + inline(m[1]) + "</h4>"; }
+      else if (!line.trim()) { flush(); close(); }
+      else { close(); para.push(line); }
+    }
+    flush(); close();
+  });
+  return out;
+}
+
+// Thread
+function addMessage(who, text) {
+  examples.style.display = "none";
+  const row = document.createElement("div");
+  row.className = "msg " + who;
+  row.innerHTML = `<div class="who">${who === "user" ? "You" : "A"}</div><div class="body"><div class="bubble"></div></div>`;
+  const bubble = row.querySelector(".bubble");
+  if (who === "user") bubble.textContent = text;
+  thread.append(row);
+  return {row, bubble};
+}
+function addTools(row, getText) {
+  const tools = document.createElement("div");
+  tools.className = "tools";
+  const copy = document.createElement("button");
+  copy.type = "button"; copy.className = "ghost small"; copy.textContent = "Copy";
+  copy.onclick = async () => { await navigator.clipboard.writeText(getText()); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy", 1200); };
+  tools.append(copy);
+  row.querySelector(".body").append(tools);
+}
+const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
+
+function setBusy(busy) {
+  send.textContent = busy ? "Stop" : "Send";
+  send.classList.toggle("stop", busy);
+  send.type = busy ? "button" : "submit";
+}
+send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); controller.abort(); } });
+
+async function submit() {
+  const text = input.value.trim();
+  if (!text || controller) return;
+  if (!apiKey.value.trim()) { aside.classList.remove("collapsed"); apiKey.focus(); syncBanner(); return; }
+  input.value = ""; autosize();
+  addMessage("user", text);
+  history.push({role: "user", content: text});
+  const {row, bubble} = addMessage("assistant", "");
+  bubble.classList.add("cursor");
+  toBottom();
+  controller = new AbortController();
+  setBusy(true);
+  let reply = "";
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "x-api-market-key": apiKey.value.trim()},
+      body: JSON.stringify({system: system.value, messages: history}),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      let msg = `Request failed (${res.status}).`;
+      try { msg = (await res.json()).error || msg; } catch {}
+      throw new Error(msg);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      const stick = nearBottom();
+      reply += dec.decode(value, {stream: true});
+      bubble.innerHTML = md(reply);
+      if (stick) toBottom();
+    }
+    if (!reply) throw new Error("The model returned an empty response.");
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      bubble.classList.remove("cursor");
+      if (!reply) { bubble.classList.add("err"); bubble.textContent = err.message; }
+      else { bubble.innerHTML = md(reply) + `<p class="err">${esc(err.message)}</p>`; }
+    }
+  } finally {
+    bubble.classList.remove("cursor");
+    if (reply) { history.push({role: "assistant", content: reply}); bubble.innerHTML = md(reply); addTools(row, () => reply); }
+    else if (!bubble.classList.contains("err")) { row.remove(); }
+    controller = null;
+    setBusy(false);
+    input.focus();
+  }
+}
+
+// Composer
+function autosize() { input.style.height = "34px"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
+input.addEventListener("input", autosize);
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+});
+$("form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+$("newChat").addEventListener("click", () => {
+  if (controller) controller.abort();
+  history = []; thread.innerHTML = ""; examples.style.display = ""; input.focus();
+});
+input.focus();
+</script>
+</body>
+</html>
