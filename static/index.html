@@ -156,6 +156,10 @@
     header nav{gap:12px}
   }
   @media (min-width:861px){#toggleSettings{display:none}}
+  .keyshow { display:flex; align-items:center; gap:8px; border:1px solid var(--line, #333); border-radius:8px; padding:8px 8px 8px 12px; margin:4px 0; }
+  .keyshow code { flex:1; min-width:0; overflow-wrap:anywhere; font:13px ui-monospace,SFMono-Regular,Menlo,monospace; user-select:all; }
+  .keyshow button { margin:0; padding:6px 12px; width:auto; }
+  .keynote { font-size:12px; opacity:.75; margin:4px 0 10px; }
 </style>
 </head>
 <body>
@@ -854,14 +858,18 @@ function trialUsedHere() {
 function loginWindow(thenSend = false, error = "") {
   const k = getKey(), real = k && !isTrial(), trial = !k && trialOn();
   if (isCredits()) {
-    showModal("Your Arbit key", `<p>Credits: <b>${fmt(acct.credits_left)}</b> left, shared with Arbit Agent.</p>
+    showModal("Your Arbit key", `<div class="keyshow"><code id="keytxt"></code><button id="keyreveal" class="ghost" type="button">Show</button><button id="keycopy" class="btn" type="button">Copy key</button></div>
+      <p class="keynote">Use it on Arbit Agent or the API. Keep it private: anyone with it can spend your credits.</p>
+      <p>Credits: <b>${fmt(acct.credits_left)}</b> left, shared with Arbit Agent.</p>
       <button id="buyGo" class="btn opt" type="button">Buy credits</button>
-      <button id="keycopy" class="ghost opt" type="button">Copy key (to use it on Arbit Agent or the API)</button>
       <input id="keyin" class="keyin" type="password" placeholder="Paste another key" autocomplete="off" spellcheck="false">
       <button id="keygo" class="ghost opt" type="button">Use this key</button>
       <button id="keyout" class="ghost opt" type="button">Log out</button>`);
     $("buyGo").onclick = () => buyWindow();
-    $("keycopy").onclick = async () => { try { await navigator.clipboard.writeText(getKey()); $("keycopy").textContent = "Copied"; } catch { $("modal-msg").textContent = getKey(); } };
+    const mask = k.length > 12 ? k.slice(0, 4) + "•".repeat(10) + k.slice(-4) : "•".repeat(k.length);
+    $("keytxt").textContent = mask;
+    $("keyreveal").onclick = () => { const on = $("keyreveal").textContent === "Show"; $("keytxt").textContent = on ? k : mask; $("keyreveal").textContent = on ? "Hide" : "Show"; };
+    $("keycopy").onclick = async () => { try { await navigator.clipboard.writeText(k); $("keycopy").textContent = "Copied"; setTimeout(() => $("keycopy") && ($("keycopy").textContent = "Copy key"), 1500); } catch { $("keytxt").textContent = k; $("keyreveal").textContent = "Hide"; $("modal-msg").textContent = "Copy failed: select the key above and copy it."; } };
   } else
   showModal(real ? "Your API key" : "Login",
     `${thenSend ? "Log in to send your message.<br><br>" : ""}
