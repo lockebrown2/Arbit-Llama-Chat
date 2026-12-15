@@ -21,6 +21,43 @@ TRIAL_SECRET = (os.environ.get("TRIAL_SECRET") or "").strip()
 TRIAL_SECRET_HEADER = (os.environ.get("TRIAL_SECRET_HEADER") or "x-rapidapi-proxy-secret").strip()
 TRIAL_USER_HEADER = (os.environ.get("TRIAL_USER_HEADER") or "x-rapidapi-user").strip()
 
+# Arbit credits: keys from the Arbit agent (akc-..., and its trial-... keys) share one balance with the agent, which
+# keeps it. A message costs 1 credit (POST {AGENT_URL}/api/credits/charge with the user's key), given back if the model
+# call fails; the model call goes the trial route (our gateway, TRIAL_SECRET). Buying credits is proxied to the agent,
+# which runs the Stripe checkout and sends the buyer back here.
+AGENT_URL = (os.environ.get("AGENT_URL") or "https://agent.arbitapi.com").strip().rstrip("/")
+# The free trial is the agent's (TRIAL_CREDITS credits, shared with the agent): the page gets it from the agent's public
+# address directly, so the one-trial-per-network limit sees the visitor's IP.
+AGENT_PUBLIC_URL = (os.environ.get("AGENT_PUBLIC_URL") or "https://agent.arbitapi.com").strip().rstrip("/")
+_plans = {"at": 0.0, "data": None}
+
+
+async def key_kind(key: str) -> str:
+  """agent: an Arbit credits key; chat_trial: this site's own 5 Credit Trial; market: an API.market key."""
+  if key.startswith("akc-"):
+    return "agent"
+  if trial.is_trial(key):
+    return "chat_trial" if await trial.credits_left(key) is not None else "agent"
+  return "market"
+
+
+async def agent_call(method: str, path: str, key: str | None = None, **kw) -> httpx.Response:
+  headers = {"Authorization": f"Bearer {key}"} if key else {}
+  async with httpx.AsyncClient(timeout=20) as c:
+    return await c.request(method, AGENT_URL + path, headers=headers, **kw)
+
+
+def _agent_error(r: httpx.Response):
+  try:
+    d = r.json().get("detail")
+  except ValueError:
+    d = None
+  msg = (d.get("message") if isinstance(d, dict) else d) or f"The Arbit agent answered {r.status_code}."
+  code = d.get("code") if isinstance(d, dict) else None
+  if r.status_code == 401:
+    code = code or "key_invalid"
+  return _error(r.status_code if r.status_code < 500 else 502, msg, code)
+
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -45,10 +82,25 @@ def health():
   return {"ok": True}
 
 
+async def agent_plans() -> dict | None:
+  """The agent's packs and free trial, kept a minute."""
+  import time
+  if _plans["data"] is None or time.time() - _plans["at"] > 60:
+    try:
+      r = await agent_call("GET", "/api/billing/plans")
+      if r.status_code == 200:
+        _plans.update(at=time.time(), data=r.json())
+    except (httpx.HTTPError, ValueError):
+      pass
+  return _plans["data"]
+
+
 @app.get("/api/config")
-def config():
-  return {"model": MODEL_NAME, "trial": {"enabled": trial.enabled(), "credits": trial.TRIAL_CREDITS,
-                                         "hours": trial.TRIAL_HOURS}}
+async def config():
+  p = await agent_plans() or {}
+  t = p.get("trial") or {}
+  return {"model": MODEL_NAME, "trial": {"enabled": bool(t.get("enabled")), "credits": t.get("credits"),
+                                         "hours": t.get("hours") or 72, "agent_url": AGENT_PUBLIC_URL}}
 
 
 def _error(status, message, code=None):
@@ -73,11 +125,70 @@ async def agent_ip(request: Request):
 
 @app.get("/api/trial")
 async def trial_status(request: Request):
+  """Credits left: on this site's 5 Credit Trial (kind chat_trial) or an Arbit credits key (kind trial or credits)."""
   key = (request.headers.get("x-api-market-key") or "").strip()
-  left = await trial.credits_left(key) if trial.is_trial(key) else None
+  kind = await key_kind(key) if key else "market"
+  if kind == "agent":
+    try:
+      r = await agent_call("GET", "/api/trial", key)
+    except httpx.HTTPError:
+      return _error(502, "Could not reach the Arbit agent for your balance.")
+    if r.status_code != 200:
+      return _agent_error(r)
+    a = r.json()
+    if a.get("credits") is None:
+      return _error(404, "This key has no credit balance.", "no_credits")
+    return {"kind": a["kind"], "credits_left": a["credits"], "tier": a.get("tier"), "buy": True, "overage": a.get("overage")}
+  left = await trial.credits_left(key) if kind == "chat_trial" else None
   if left is None:
     return _error(404, "Not a trial key.", "trial_unknown")
-  return {"credits_left": left, "credits": trial.TRIAL_CREDITS}
+  return {"kind": "chat_trial", "credits_left": left, "credits": trial.TRIAL_CREDITS}
+
+
+@app.get("/api/billing/plans")
+async def billing_plans():
+  return await agent_plans() or {"enabled": False, "plans": []}
+
+
+@app.post("/api/billing/checkout")
+async def billing_checkout(request: Request):
+  """A Stripe checkout for a credit pack, for the key you are logged in with if it is an Arbit key, else a new key."""
+  try:
+    body = await request.json()
+  except ValueError:
+    return _error(400, "Invalid request body.")
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  own = key if key and await key_kind(key) == "agent" else None
+  scheme = "http" if request.url.hostname in ("localhost", "127.0.0.1") else "https"
+  port = f":{request.url.port}" if scheme == "http" and request.url.port else ""
+  try:
+    r = await agent_call("POST", "/api/billing/checkout", own,
+                         json={"plan": body.get("plan"), "return_to": f"{scheme}://{request.url.hostname}{port}/"})
+  except httpx.HTTPError:
+    return _error(502, "Could not reach the checkout. Try again shortly.")
+  return r.json() if r.status_code == 200 else _agent_error(r)
+
+
+@app.post("/api/billing/confirm/{session_id}")
+async def billing_confirm(session_id: str, request: Request):
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  own = key if key and await key_kind(key) == "agent" else None
+  try:
+    r = await agent_call("POST", f"/api/billing/confirm/{session_id}", own)
+  except httpx.HTTPError:
+    return _error(502, "Could not reach the checkout. Try again shortly.")
+  return r.json() if r.status_code == 200 else _agent_error(r)
+
+
+async def give_back(api_key: str, is_trial: bool, refund_token: str | None):
+  """The message failed before the model answered: its credit comes back."""
+  if is_trial:
+    await trial.refund(api_key)
+  elif refund_token:
+    try:
+      await agent_call("POST", "/api/credits/refund", json={"refund_token": refund_token})
+    except httpx.HTTPError as e:
+      print(f"credits: refund failed: {e}")
 
 
 @app.post("/api/chat")
@@ -102,9 +213,26 @@ async def chat(request: Request):
   if not messages or messages[-1]["role"] != "user":
     return _error(400, "Send a message first.")
 
-  is_trial = trial.is_trial(api_key)
+  kind = await key_kind(api_key)
+  is_trial = kind == "chat_trial"
   extra = {}
-  if is_trial:
+  refund_token = None
+  if kind == "agent":
+    if not (TRIAL_BASE_URL and TRIAL_SECRET):
+      return _error(503, "Arbit credits are not set up on this site yet.")
+    try:
+      r = await agent_call("POST", "/api/credits/charge", api_key, json={"n": 1})
+    except httpx.HTTPError:
+      return _error(502, "Could not reach the Arbit agent to charge the message. Try again shortly.")
+    if r.status_code != 200:
+      return _agent_error(r)
+    paid = r.json()
+    refund_token = paid["refund_token"]
+    extra["X-Credits-Left"] = str(paid["credits_left"])
+    endpoint_url = f"{TRIAL_BASE_URL}/chat/completions"
+    headers = {"Content-Type": "application/json", TRIAL_SECRET_HEADER: TRIAL_SECRET,
+               TRIAL_USER_HEADER: "chat-akc-" + api_key[-8:]}
+  elif is_trial:
     try:
       extra["X-Trial-Left"] = str(await trial.use_credit(api_key))
     except trial.TrialError as e:
@@ -125,19 +253,18 @@ async def chat(request: Request):
     )
   except httpx.HTTPError as e:
     await client.aclose()
-    if is_trial:
-      await trial.refund(api_key)
+    await give_back(api_key, is_trial, refund_token)
     return _error(502, f"Could not reach the model API: {e}")
 
   if upstream.status_code >= 400:
     text = (await upstream.aread()).decode(errors="replace")
     await upstream.aclose()
     await client.aclose()
-    if is_trial:
-      await trial.refund(api_key)
+    await give_back(api_key, is_trial, refund_token)
+    if is_trial or refund_token:
       # the trial's own credentials failing is our problem, not the visitor's key
       status = 502 if upstream.status_code in (401, 403) else upstream.status_code
-      return _error(status, f"The trial service returned an error ({upstream.status_code}). Try again shortly.")
+      return _error(status, f"The model service returned an error ({upstream.status_code}). Try again shortly.")
     return _error(upstream.status_code, f"API error ({upstream.status_code}): {text[:500]}")
 
   async def relay():
