@@ -19,8 +19,6 @@
   header nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
   header nav a{color:var(--muted);text-decoration:none}
   header nav a:hover,header nav a.on{color:var(--text)}
-  header .homelink{color:var(--muted);text-decoration:none;font-size:13px}
-  header .homelink:hover{color:var(--text)}
   aside .legal{font-size:12px;color:var(--muted)}
   aside .legal a{color:var(--muted)}
   header nav a.credchip{color:var(--text);border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -122,6 +120,8 @@
   .modal .opt{display:block;width:100%;margin:0 0 8px;text-align:center}
   .modal .or{color:var(--muted);font-size:12px;text-align:center;margin:6px 0 10px}
   .modal.wide{width:420px}
+  .modal .intro{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 12px;margin:0 0 12px;font-size:13px;line-height:1.5;color:#c3c9d8}
+  .modal .intro b{color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
   .plans{display:grid;gap:8px;margin:4px 0 12px}
   .plan{display:flex;align-items:center;gap:10px;border:1px solid #2c3a66;border-radius:10px;padding:10px 12px;text-align:left}
   .plan.best{border-color:var(--acc)}
@@ -152,8 +152,8 @@
     header nav .hide-sm{display:none}
     header h1 span{display:none}
     header h1{display:none}
-    header{gap:12px}
-    header nav{gap:12px}
+    header{gap:10px;padding-left:14px;padding-right:14px}
+    header nav{gap:11px}
   }
   @media (min-width:861px){#toggleSettings{display:none}}
   .keyshow { display:flex; align-items:center; gap:8px; border:1px solid var(--line, #333); border-radius:8px; padding:8px 8px 8px 12px; margin:4px 0; }
@@ -165,9 +165,9 @@
 <body>
 <header>
   <a class="logo" href="https://arbitapi.com/"><i></i>Arbit</a>
-  <a class="homelink" href="https://arbitapi.com/">Home</a>
   <h1>Chat <span>— Talk to Llama 3.1 8B</span></h1>
   <nav>
+    <a href="https://arbitapi.com/">Home</a>
     <a id="agentlink" href="https://agent.arbitapi.com/">Agent</a>
     <a class="on" href="/">Chat</a>
     <a href="https://agent.arbitapi.com/developers">API</a>
@@ -778,15 +778,17 @@ async function buyWindow(why = "") {
   const b = plansCache || {}, ps = b.plans || [], per = b.credits_per_step || {local: 1, cloud: 6};
   if (!b.enabled || !ps.length) { showModal("Buy credits", "Buying credits is not available yet. Check back soon."); return; }
   const base = ps[0].price_usd / ps[0].credits;
-  showModal("Buy credits", (why ? `<p>${esc(why)}</p>` : "") + `<div class="plans">` + ps.map((p, i) => {
+  // how keys and credits fit together, first thing in the window
+  const intro = `<div class="intro">You log in with an API key, and it stays logged in on this browser until you log out. Credits belong to that key. ` +
+    (isCredits() ? `These credits go to your key <b>…${esc(getKey().slice(-4))}</b>.` : `Not logged in? You'll get a key with your purchase.`) + `</div>`;
+  showModal("Buy credits", intro + (why ? `<p>${esc(why)}</p>` : "") + `<div class="plans">` + ps.map((p, i) => {
       const bonus = Math.round((p.credits / p.price_usd) * base * 100 - 100);
       return `<div class="plan${i === 1 ? " best" : ""}"><div class="pi"><b>${esc(p.name)}${bonus > 0 ? `<span class="tag">+${bonus}% bonus</span>` : ""}</b>` +
         `<small>${fmt(p.credits)} credits · ${fmt(p.credits)} chat messages</small>` +
         `<small>or ~${fmt(Math.floor(p.credits / per.local))} Standard / ~${fmt(Math.floor(p.credits / per.cloud))} Stealth agent steps</small>` +
         (p.overage_usd_per_credit ? `<small>Overage $${p.overage_usd_per_credit}/credit when you run out (card saved)</small>` : "") + `</div>` +
         `<button class="btn" type="button" data-plan="${esc(p.id)}">$${fmt(p.price_usd)}</button></div>`; }).join("") +
-    `</div><div class="sub">1 credit per chat message; on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a>, ${per.local} per Standard step and ${per.cloud} per Stealth step. Credits do not expire.` +
-    `${isCredits() ? ` Credits go to your key …${esc(getKey().slice(-4))}.` : " You get an API key with your credits."}</div>`);
+    `</div><div class="sub">1 credit per chat message; on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a>, ${per.local} per Standard step and ${per.cloud} per Stealth step. Credits do not expire.</div>`);
   document.querySelector("#modal-bg .modal").classList.add("wide");
   document.querySelectorAll("#modal-bg [data-plan]").forEach((btn) => btn.onclick = async () => {
     btn.disabled = true; btn.textContent = "Opening…"; $("modal-msg").textContent = "";
