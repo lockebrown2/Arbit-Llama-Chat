@@ -19,6 +19,9 @@
   header nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
   header nav a{color:var(--muted);text-decoration:none}
   header nav a:hover{color:var(--text)}
+  header nav a.credchip{color:var(--text);border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-weight:600;font-variant-numeric:tabular-nums}
+  header nav a.credchip.low{border-color:#f87171;color:#f87171}
+  [hidden]{display:none !important}
   main{flex:1;min-height:0;display:grid;grid-template-columns:320px 1fr}
   aside{border-right:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:16px}
   .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600}
@@ -153,8 +156,9 @@
   <a class="logo" href="https://arbitapi.com"><i></i>Arbit</a>
   <h1>Chat <span>— Talk to Llama 3.1 8B</span></h1>
   <nav>
-    <a href="https://agent.arbitapi.com">Agent</a>
-    <a href="https://api.market/store/arbit-ai-api" rel="noopener">API</a>
+    <a class="credchip" id="credchip" href="#" hidden title="Your Arbit credits, shared with Arbit Agent. Click to buy more."></a>
+    <a id="agentlink" href="https://agent.arbitapi.com">Agent</a>
+    <a href="https://agent.arbitapi.com/developers">API</a>
     <a class="hide-sm" href="https://arbitapi.com/terms/">Terms</a>
     <a class="hide-sm" href="https://arbitapi.com/privacy/">Privacy</a>
   </nav>
@@ -245,6 +249,14 @@ let controller = null;
 // Settings
 for (const name of Object.keys(PRESETS)) role.add(new Option(name, name));
 const getKey = () => (localStorage.getItem(LS.key) || "").trim();
+// Arbit Agent hands over the same key in the link (#k=...): log in with it. The fragment never reaches a server.
+const SHARED_KEY = /^(trial|akc)-[A-Za-z0-9_-]{8,}$/;
+(() => {
+  const k = decodeURIComponent((location.hash.match(/^#k=([^&]+)/) || [])[1] || "");
+  if (!k) return;
+  if (SHARED_KEY.test(k)) localStorage.setItem(LS.key, k);
+  window.history.replaceState(null, "", location.pathname + location.search);
+})();
 role.value = localStorage.getItem(LS.role) || "Concise Assistant";
 if (!PRESETS.hasOwnProperty(role.value)) role.value = "Concise Assistant";
 system.value = localStorage.getItem(LS.system) ?? PRESETS[role.value];
@@ -719,6 +731,14 @@ function loginState() {
   const c = isCredits();
   b.textContent = c ? (acct.credits_left < 0 ? `Overage · ${fmt(-acct.credits_left)} credits · key …${k.slice(-4)}` : `${acct.kind === "trial" ? "Free trial" : "Credits"} · ${fmt(acct.credits_left)} left · key …${k.slice(-4)}`) : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
   b.classList.toggle("in", !!k);
+  // credits in the header, and the Agent link logs you in there with the same key
+  const chip = $("credchip");
+  chip.hidden = !c;
+  if (c) {
+    chip.textContent = acct.credits_left < 0 ? `${fmt(-acct.credits_left)} overage` : `${fmt(acct.credits_left)} credits`;
+    chip.classList.toggle("low", acct.credits_left < 10 && !(acct.overage || {}).enabled);
+  }
+  $("agentlink").href = "https://agent.arbitapi.com/" + (c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "");
   const banner = $("keyBanner");
   banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
   banner.innerHTML = c
@@ -864,6 +884,7 @@ $("loginBtn").addEventListener("click", () => loginWindow());
 $("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 loginState();
+$("credchip").onclick = (e) => { e.preventDefault(); buyWindow(); };
 refreshTrial().then(checkoutReturn);
 
 // Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
