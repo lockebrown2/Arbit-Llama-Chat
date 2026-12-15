@@ -27,7 +27,7 @@ TRIAL_SECRET_HEADER = (os.environ.get("TRIAL_SECRET_HEADER") or "x-rapidapi-prox
 TRIAL_USER_HEADER = (os.environ.get("TRIAL_USER_HEADER") or "x-rapidapi-user").strip()
 
 # Arbit credits: keys from the Arbit agent (akc-..., and its trial-... keys) share one balance with the agent, which
-# keeps it. A message costs 1 credit (POST {AGENT_URL}/api/credits/charge with the user's key), given back if the model
+# keeps it. A message costs 0.1 credit (POST {AGENT_URL}/api/credits/charge with the user's key), given back if the model
 # call fails; the model call goes the trial route (our gateway, TRIAL_SECRET). Buying credits is proxied to the agent,
 # which runs the Stripe checkout and sends the buyer back here.
 AGENT_URL = (os.environ.get("AGENT_URL") or "https://agent.arbitapi.com").strip().rstrip("/")

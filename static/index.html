@@ -725,8 +725,8 @@ renderHistory();
 input.focus();
 
 // Login: one window to enter, change or remove the API.market key. Sending without a key opens it and sends once a key is in.
-// Arbit credits: a key from the Arbit agent (akc-..., or its trial-...) shares one balance with the agent, 1 credit per
-// message; acct is its balance from /api/trial (kind credits or trial). Buy credits opens a Stripe checkout and comes back
+// Arbit credits: a key from the Arbit agent (akc-..., or its trial-...) shares one balance with the agent, 0.1 credit per
+// message (with its reply); acct is its balance from /api/trial (kind credits or trial). Buy credits opens a Stripe checkout and comes back
 // to ?checkout=<id>.
 let acct = null;
 const isCredits = () => !!acct && acct.kind !== "chat_trial" && acct.credits_left != null;
@@ -736,7 +736,7 @@ const isTrial = () => getKey().startsWith("trial-") && !isCredits();
 let trialLeft = null;
 const trialOn = () => !!(cfg.trial && cfg.trial.enabled);
 const trialLabel = () => `Get ${fmt(cfg.trial.credits || 100)} free credits`;
-const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (1 per message), also on Arbit Agent. No sign-up, no card.`;
+const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per message, so ${fmt((cfg.trial.credits || 100) * 10)} messages), also on Arbit Agent. No sign-up, no card.`;
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
   const c = isCredits();
@@ -775,7 +775,7 @@ let plansCache = null;
 async function buyWindow(why = "") {
   showModal("Buy credits", "Loading…");
   try { plansCache = plansCache || await (await fetch("/api/billing/plans")).json(); } catch { plansCache = null; }
-  const b = plansCache || {}, ps = b.plans || [], per = b.credits_per_step || {local: 1, cloud: 6};
+  const b = plansCache || {}, ps = b.plans || [], per = b.credits_per_step || {local: 1, cloud: 4};
   if (!b.enabled || !ps.length) { showModal("Buy credits", "Buying credits is not available yet. Check back soon."); return; }
   const base = ps[0].price_usd / ps[0].credits;
   // how keys and credits fit together, first thing in the window
@@ -784,11 +784,11 @@ async function buyWindow(why = "") {
   showModal("Buy credits", intro + (why ? `<p>${esc(why)}</p>` : "") + `<div class="plans">` + ps.map((p, i) => {
       const bonus = Math.round((p.credits / p.price_usd) * base * 100 - 100);
       return `<div class="plan${i === 1 ? " best" : ""}"><div class="pi"><b>${esc(p.name)}${bonus > 0 ? `<span class="tag">+${bonus}% bonus</span>` : ""}</b>` +
-        `<small>${fmt(p.credits)} credits · ${fmt(p.credits)} chat messages</small>` +
+        `<small>${fmt(p.credits)} credits · ${fmt(p.credits * 10)} chat messages</small>` +
         `<small>or ~${fmt(Math.floor(p.credits / per.local))} Standard / ~${fmt(Math.floor(p.credits / per.cloud))} Stealth agent steps</small>` +
         (p.overage_usd_per_credit ? `<small>Overage $${p.overage_usd_per_credit}/credit when you run out (card saved)</small>` : "") + `</div>` +
         `<button class="btn" type="button" data-plan="${esc(p.id)}">$${fmt(p.price_usd)}</button></div>`; }).join("") +
-    `</div><div class="sub">1 credit per chat message; on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a>, ${per.local} per Standard step and ${per.cloud} per Stealth step. Credits do not expire.</div>`);
+    `</div><div class="sub">0.1 credit per chat message (with its reply); failed messages aren't charged. On <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a>, ${per.local} per Standard step and ${per.cloud} per Stealth step. Credits do not expire.</div>`);
   document.querySelector("#modal-bg .modal").classList.add("wide");
   document.querySelectorAll("#modal-bg [data-plan]").forEach((btn) => btn.onclick = async () => {
     btn.disabled = true; btn.textContent = "Opening…"; $("modal-msg").textContent = "";
