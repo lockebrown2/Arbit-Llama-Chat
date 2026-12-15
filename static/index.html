@@ -87,6 +87,8 @@
   .composer form:focus-within{border-color:var(--acc)}
   #input{border:0;background:transparent;padding:6px 0;resize:none;max-height:200px;height:34px;line-height:1.5}
   #input:focus{border:0}
+  .composer .note #count{margin-right:8px;font-variant-numeric:tabular-nums}
+  .composer .note #count.over{color:#f87171;font-weight:600}
   .composer .note{max-width:780px;margin:8px auto 0;font-size:11.5px;color:var(--muted);text-align:center}
   .iconbtn{flex:none;width:36px;height:36px;padding:0;display:grid;place-items:center;background:transparent;color:var(--muted);border:1px solid transparent;border-radius:8px}
   .iconbtn:hover{color:var(--text);border-color:var(--line)}
@@ -168,7 +170,7 @@
     </div>
     <div class="field collapsible">
       <label for="system">System prompt</label>
-      <textarea id="system" placeholder="Optional instructions for the assistant"></textarea>
+      <textarea id="system" maxlength="2000" placeholder="Optional instructions for the assistant"></textarea>
       <button class="ghost tourbtn" id="tourBtn" type="button">Quick Guide</button>
     </div>
     <div class="field collapsible" id="voiceField" hidden>
@@ -202,13 +204,13 @@
     <div class="composer">
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
-        <textarea id="input" rows="1" placeholder="Message Arbit Chat"></textarea>
+        <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
         <button class="iconbtn" id="micBtn" type="button" title="Speak your message" aria-label="Speak your message" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
         <button class="iconbtn" id="ttsBtn" type="button" title="Read replies aloud: off" aria-label="Read replies aloud" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>
         <button class="iconbtn" id="hfBtn" type="button" title="Hands-free conversation: off" aria-label="Hands-free conversation" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/></svg></button>
         <button class="btn" id="send" type="submit">Send</button>
       </form>
-      <div class="note">Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
+      <div class="note"><span id="count" hidden></span>Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
     </div>
   </section>
 </main>
@@ -255,7 +257,7 @@ const aside = $("aside");
 if (matchMedia("(max-width:860px)").matches) aside.classList.add("collapsed");
 $("toggleSettings").addEventListener("click", () => aside.classList.toggle("collapsed"));
 let cfg = {trial: {}};
-fetch("/api/config").then(r => r.json()).then(c => { cfg = c; if (c.model) $("modelName").textContent = c.model; loginState(); }).catch(() => {});
+fetch("/api/config").then(r => r.json()).then(c => { cfg = c; if (c.limits) { input.maxLength = c.limits.input; $("system").maxLength = c.limits.system; } if (c.model) $("modelName").textContent = c.model; loginState(); }).catch(() => {});
 
 // Examples
 for (const ex of EXAMPLES) {
@@ -340,6 +342,7 @@ send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); co
 async function submit() {
   const text = input.value.trim();
   if (!text || controller) return;
+  if (text.length > maxInput()) { showCount(); input.focus(); return; }  // e.g. long dictation
   if (!getKey()) { loginWindow(true); return; }
   if (isTrial() && trialLeft === 0) { usedUpWindow(); return; }
   if (isCredits() && acct.credits_left === 0) { buyWindow("You're out of credits."); return; }
@@ -617,7 +620,14 @@ const voice = (() => {
 })();
 
 // Composer
-function autosize() { input.style.height = "34px"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
+const maxInput = () => (cfg.limits && cfg.limits.input) || 4000;
+function showCount() {
+  const n = input.value.length, max = maxInput(), c = $("count");
+  c.hidden = n < max * 0.8;  // only near the limit
+  c.textContent = `${n.toLocaleString()} / ${max.toLocaleString()} characters`;
+  c.classList.toggle("over", n > max);
+}
+function autosize() { showCount(); input.style.height = "34px"; input.style.height = Math.min(input.scrollHeight, 200) + "px"; }
 input.addEventListener("input", autosize);
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (voice.auto) voice.unlock(); submit(); }
