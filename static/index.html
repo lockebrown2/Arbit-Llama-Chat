@@ -112,6 +112,13 @@
   .modal .keyin{margin:0 0 8px}
   .modal .opt{display:block;width:100%;margin:0 0 8px;text-align:center}
   .modal .or{color:var(--muted);font-size:12px;text-align:center;margin:6px 0 10px}
+  .modal.wide{width:420px}
+  .plans{display:grid;gap:8px;margin:4px 0 12px}
+  .plan{display:flex;align-items:center;gap:10px;border:1px solid #2c3a66;border-radius:10px;padding:10px 12px;text-align:left}
+  .plan.best{border-color:var(--acc)}
+  .plan .pi{flex:1;min-width:0}.plan b{display:block;font-size:14px;font-weight:500}.plan small{color:var(--muted);font-size:12px;display:block}
+  .plan .tag{font-size:11px;color:var(--acc);margin-left:6px;font-weight:600}
+  .plan button{white-space:nowrap}
   .modal .sub{color:var(--muted);font-size:12px;margin:-2px 0 12px;text-align:center}
   .modal .msg{color:var(--bad);font-size:13px;margin:-4px 0 12px}
   .modal .msg:empty{display:none}
@@ -335,6 +342,7 @@ async function submit() {
   if (!text || controller) return;
   if (!getKey()) { loginWindow(true); return; }
   if (isTrial() && trialLeft === 0) { usedUpWindow(); return; }
+  if (isCredits() && acct.credits_left === 0) { buyWindow("You're out of credits."); return; }
   voice.stop(); voice.stopMic(true);
   input.value = ""; autosize();
   addMessage("user", text);
@@ -357,11 +365,13 @@ async function submit() {
       let msg = `Request failed (${res.status}).`, code = "";
       try { const j = await res.json(); msg = j.error || msg; code = j.code || ""; } catch {}
       if (code === "trial_used_up") { trialLeft = 0; loginState(); setTimeout(usedUpWindow, 0); }
+      else if (code === "out_of_credits") { acct = {...(acct || {}), credits_left: 0}; loginState(); setTimeout(() => buyWindow("You're out of credits."), 0); }
       else if (code === "trial_unknown") { localStorage.removeItem(LS.key); loginState(); setTimeout(() => loginWindow(), 0); }
       else if (!isTrial() && (res.status === 401 || res.status === 403)) setTimeout(() => loginWindow(false, "That API key was not accepted. Check it and try again."), 0);
       throw new Error(msg);
     }
     if (isTrial() && res.headers.get("X-Trial-Left") !== null) { trialLeft = +res.headers.get("X-Trial-Left"); loginState(); }
+    if (res.headers.get("X-Credits-Left") !== null) { acct = {...(acct || {kind: "credits"}), credits_left: +res.headers.get("X-Credits-Left")}; loginState(); }
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     for (;;) {
@@ -682,28 +692,84 @@ input.focus();
 
 // Login: one window to enter, change or remove the API.market key. Sending without a key opens it and sends once a key is in.
 const GET_KEY_URL = "https://api.market/store/arbit-ai-api";
-// 5 Credit Trial: a trial key ("trial-...") is kept like an API key; its messages are counted on the server.
-const isTrial = () => getKey().startsWith("trial-");
+// Arbit credits: a key from the Arbit agent (akc-..., or its trial-...) shares one balance with the agent, 1 credit per
+// message; acct is its balance from /api/trial (kind credits or trial). Buy credits opens a Stripe checkout and comes back
+// to ?checkout=<id>.
+let acct = null;
+const isCredits = () => !!acct && acct.kind !== "chat_trial" && acct.credits_left != null;
+const fmt = (n) => Number(n).toLocaleString("en-US");
+// 5 Credit Trial: this site's own trial key ("trial-...") is kept like an API key; its messages are counted on the server.
+const isTrial = () => getKey().startsWith("trial-") && !isCredits();
 let trialLeft = null;
 const trialOn = () => !!(cfg.trial && cfg.trial.enabled);
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
-  b.textContent = t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
+  const c = isCredits();
+  b.textContent = c ? `Credits · ${fmt(acct.credits_left)} left · key …${k.slice(-4)}` : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
   b.classList.toggle("in", !!k);
   const banner = $("keyBanner");
-  banner.classList.toggle("show", !k || t);
-  banner.innerHTML = t
-    ? `5 Credit Trial: ${trialLeft ?? "…"} of ${cfg.trial.credits || 5} messages left. <a href="#" id="bannerLogin">Log in with your API key</a> for more.`
-    : `<a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.`;
-  $("bannerLogin").onclick = (e) => { e.preventDefault(); loginWindow(); };
+  banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10));
+  banner.innerHTML = c
+    ? `${acct.credits_left ? `${fmt(acct.credits_left)} credits left.` : "You're out of credits."} <a href="#" id="bannerLogin">Buy credits</a>`
+    : t
+    ? `5 Credit Trial: ${trialLeft ?? "…"} of ${cfg.trial.credits || 5} messages left. <a href="#" id="bannerLogin">Buy credits or log in</a> for more.`
+    : `<a href="#" id="bannerLogin">Log in or buy credits</a> to start chatting.`;
+  $("bannerLogin").onclick = (e) => { e.preventDefault(); c ? buyWindow() : loginWindow(); };
   $("trialRow").hidden = !!k || !trialOn();
 }
 async function refreshTrial() {
-  if (!isTrial()) { trialLeft = null; return; }
-  const r = await fetch("/api/trial", {headers: {"x-api-market-key": getKey()}}).catch(() => null);
-  if (r && r.status === 404) { localStorage.removeItem(LS.key); trialLeft = null; }
-  else if (r && r.ok) trialLeft = (await r.json()).credits_left;
+  const k = getKey();
+  acct = null; trialLeft = null;
+  if (!/^(trial|akc)-/.test(k)) { loginState(); return; }
+  const r = await fetch("/api/trial", {headers: {"x-api-market-key": k}}).catch(() => null);
+  const j = r && r.ok ? await r.json().catch(() => null) : null;
+  if (r && (r.status === 404 || r.status === 401) && k.startsWith("trial-")) localStorage.removeItem(LS.key);
+  else if (j && j.kind === "chat_trial") trialLeft = j.credits_left;
+  else if (j) acct = j;
   loginState();
+}
+// Buy credits: a pack for the Arbit key you are logged in with, or a new key that this page keeps while you pay.
+let plansCache = null;
+async function buyWindow(why = "") {
+  showModal("Buy credits", "Loading…");
+  try { plansCache = plansCache || await (await fetch("/api/billing/plans")).json(); } catch { plansCache = null; }
+  const b = plansCache || {}, ps = b.plans || [], per = b.credits_per_step || {local: 1, cloud: 6};
+  if (!b.enabled || !ps.length) { showModal("Buy credits", "Buying credits is not available yet. Check back soon."); return; }
+  const base = ps[0].price_usd / ps[0].credits;
+  showModal("Buy credits", (why ? `<p>${esc(why)}</p>` : "") + `<div class="plans">` + ps.map((p, i) => {
+      const bonus = Math.round((p.credits / p.price_usd) * base * 100 - 100);
+      return `<div class="plan${i === 1 ? " best" : ""}"><div class="pi"><b>${esc(p.name)}${bonus > 0 ? `<span class="tag">+${bonus}% bonus</span>` : ""}</b>` +
+        `<small>${fmt(p.credits)} credits · ${fmt(p.credits)} chat messages</small>` +
+        `<small>or ~${fmt(Math.floor(p.credits / per.local))} Standard / ~${fmt(Math.floor(p.credits / per.cloud))} Stealth agent steps</small></div>` +
+        `<button class="btn" type="button" data-plan="${esc(p.id)}">$${fmt(p.price_usd)}</button></div>`; }).join("") +
+    `</div><div class="sub">1 credit per chat message; on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a>, ${per.local} per Standard step and ${per.cloud} per Stealth step. Credits do not expire.` +
+    `${isCredits() ? ` Credits go to your key …${esc(getKey().slice(-4))}.` : " You get an API key with your credits."}</div>`);
+  document.querySelector("#modal-bg .modal").classList.add("wide");
+  document.querySelectorAll("#modal-bg [data-plan]").forEach((btn) => btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = "Opening…"; $("modal-msg").textContent = "";
+    try {
+      const r = await fetch("/api/billing/checkout", {method: "POST",
+        headers: {"Content-Type": "application/json", ...(isCredits() ? {"x-api-market-key": getKey()} : {})},
+        body: JSON.stringify({plan: btn.dataset.plan})});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.url) throw new Error(j.error || "Could not open the checkout.");
+      if (j.key) localStorage.setItem(LS.key, j.key);  // the new key, credited once the payment lands
+      location.href = j.url;
+    } catch (e) { $("modal-msg").textContent = e.message; btn.disabled = false; btn.textContent = "Retry"; }
+  });
+}
+async function checkoutReturn() {
+  const q = new URLSearchParams(location.search), sid = q.get("checkout");
+  if (q.has("checkout") || q.has("buy")) window.history.replaceState(null, "", location.pathname);
+  if (q.has("buy")) buyWindow();
+  if (!sid || !sid.startsWith("cs_")) return;
+  const r = await fetch("/api/billing/confirm/" + encodeURIComponent(sid), {method: "POST", headers: {"x-api-market-key": getKey()}}).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  await refreshTrial();
+  if (r && r.ok && j.status === "paid") showModal("Payment received", `${fmt(j.credits_added)} credits were added${isCredits() ? `; you have ${fmt(acct.credits_left)}` : ""}. ` +
+    `Your API key is saved in this browser. It works on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a> too: copy it from the Credits button and paste it into Login there.`);
+  else if (r && r.ok) showModal("Payment pending", "Stripe has not confirmed the payment yet. Your credits appear here as soon as it does.");
+  else showModal("Payment", esc(j.error || "Could not check the payment. Reload in a minute."));
 }
 async function startTrial(btn, thenSend = false) {
   const label = btn.textContent;
@@ -730,48 +796,59 @@ function showModal(title, html) {
   $("modal-close").onclick = closeModal;
   $("modal-bg").onclick = (e) => { if (e.target.id === "modal-bg") closeModal(); };
 }
-const registerHtml = `<a class="cta opt" href="${GET_KEY_URL}" target="_blank" rel="noopener">Register on API.market</a>
+const registerHtml = `<button id="buyGo" class="btn opt" type="button">Buy credits</button>
   <button id="haveKey" class="ghost opt" type="button">I have an API key</button>`;
 function usedUpWindow() {
   showModal("You've used your 5 Credit Trial",
-    `Register for an API key on API.market for <b>100 more free credits</b>. No credit card required.<br><br>${registerHtml}`);
-  $("haveKey").onclick = () => loginWindow();
+    `Buy credits to keep chatting. They work here and on Arbit Agent.<br><br>${registerHtml}`);
+  $("haveKey").onclick = () => loginWindow(); $("buyGo").onclick = () => buyWindow();
 }
 function trialUsedHere() {
   showModal("5 Credit Trial already used",
     `A 5 Credit Trial was already used on this network in the last ${cfg.trial.hours || 72} hours. ` +
-    `Register for an API key on API.market for <b>100 more free credits</b>. No credit card required.<br><br>${registerHtml}`);
-  $("haveKey").onclick = () => loginWindow();
+    `Buy credits to keep chatting. They work here and on Arbit Agent.<br><br>${registerHtml}`);
+  $("haveKey").onclick = () => loginWindow(); $("buyGo").onclick = () => buyWindow();
 }
 function loginWindow(thenSend = false, error = "") {
   const k = getKey(), real = k && !isTrial(), trial = !k && trialOn();
+  if (isCredits()) {
+    showModal("Your Arbit key", `<p>Credits: <b>${fmt(acct.credits_left)}</b> left, shared with Arbit Agent.</p>
+      <button id="buyGo" class="btn opt" type="button">Buy credits</button>
+      <button id="keycopy" class="ghost opt" type="button">Copy key (to use it on Arbit Agent or the API)</button>
+      <input id="keyin" class="keyin" type="password" placeholder="Paste another key" autocomplete="off" spellcheck="false">
+      <button id="keygo" class="ghost opt" type="button">Use this key</button>
+      <button id="keyout" class="ghost opt" type="button">Log out</button>`);
+    $("buyGo").onclick = () => buyWindow();
+    $("keycopy").onclick = async () => { try { await navigator.clipboard.writeText(getKey()); $("keycopy").textContent = "Copied"; } catch { $("modal-msg").textContent = getKey(); } };
+  } else
   showModal(real ? "Your API key" : "Login",
     `${thenSend ? "Log in to send your message.<br><br>" : ""}
-      <input id="keyin" class="keyin" type="password" placeholder="Paste your API.market key" autocomplete="off" spellcheck="false">
+      <input id="keyin" class="keyin" type="password" placeholder="Paste your Arbit or API.market key" autocomplete="off" spellcheck="false">
       <button id="keygo" class="btn opt" type="button">${real ? "Use this key" : "Log in"}</button>
       ${k ? `<button id="keyout" class="ghost opt" type="button">${real ? "Log out" : "End trial"}</button>` : ""}
       ${trial ? `<div class="or">or</div><button id="trialgo" class="ghost opt trialbtn" type="button">5 Credit Trial</button>
       <div class="sub">5 free messages. No sign-up, no card.</div>` : ""}
       <div class="or">or</div>
-      <a class="cta opt" href="${GET_KEY_URL}" target="_blank" rel="noopener">Choose a Plan</a>
-      <div class="sub">Register on API.market for an API key with 100 free credits. Your key is saved in this browser only.</div>`);
+      <button id="buyGo" class="btn opt" type="button">Buy credits</button>
+      <div class="sub">Credits work here and on Arbit Agent. Or <a href="${GET_KEY_URL}" target="_blank" rel="noopener">use API.market</a>. Your key is saved in this browser only.</div>`);
+  if ($("buyGo")) $("buyGo").onclick = () => buyWindow();
   $("modal-msg").textContent = error;
   if ($("trialgo")) $("trialgo").onclick = () => startTrial($("trialgo"), thenSend);
   $("keyin").focus();
   $("keygo").onclick = () => {
     const v = $("keyin").value.trim();
     if (!v) { $("keyin").focus(); return; }
-    localStorage.setItem(LS.key, v); trialLeft = null; loginState(); closeModal();
+    localStorage.setItem(LS.key, v); trialLeft = null; acct = null; loginState(); closeModal(); refreshTrial();
     if (thenSend && input.value.trim()) submit(); else input.focus();
   };
   $("keyin").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("keygo").click(); } };
-  if ($("keyout")) $("keyout").onclick = () => { localStorage.removeItem(LS.key); loginState(); closeModal(); };
+  if ($("keyout")) $("keyout").onclick = () => { localStorage.removeItem(LS.key); acct = null; trialLeft = null; loginState(); closeModal(); };
 }
 $("loginBtn").addEventListener("click", () => loginWindow());
 $("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 loginState();
-refreshTrial();
+refreshTrial().then(checkoutReturn);
 
 // Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
 const TOUR = [
