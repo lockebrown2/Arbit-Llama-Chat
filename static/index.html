@@ -194,8 +194,8 @@
         <div class="sub">Pick one, or type your own message below.</div>
         <div class="pills" id="pills"></div>
         <div class="trialrow" id="trialRow" hidden>
-          <button class="ghost trialbtn" id="trialBtn" type="button">5 Credit Trial</button>
-          <div class="sub">5 free messages. No sign-up, no card.</div>
+          <button class="ghost trialbtn" id="trialBtn" type="button">Free trial</button>
+          <div class="sub" id="trialSub">Free credits for chat and Arbit Agent. No sign-up, no card.</div>
         </div>
       </div>
     </div>
@@ -702,13 +702,15 @@ const fmt = (n) => Number(n).toLocaleString("en-US");
 const isTrial = () => getKey().startsWith("trial-") && !isCredits();
 let trialLeft = null;
 const trialOn = () => !!(cfg.trial && cfg.trial.enabled);
+const trialLabel = () => `Get ${fmt(cfg.trial.credits || 100)} free credits`;
+const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (1 per message), also on Arbit Agent. No sign-up, no card.`;
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
   const c = isCredits();
-  b.textContent = c ? `Credits · ${fmt(acct.credits_left)} left · key …${k.slice(-4)}` : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
+  b.textContent = c ? (acct.credits_left < 0 ? `Overage · ${fmt(-acct.credits_left)} credits · key …${k.slice(-4)}` : `${acct.kind === "trial" ? "Free trial" : "Credits"} · ${fmt(acct.credits_left)} left · key …${k.slice(-4)}`) : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
   b.classList.toggle("in", !!k);
   const banner = $("keyBanner");
-  banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10));
+  banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
   banner.innerHTML = c
     ? `${acct.credits_left ? `${fmt(acct.credits_left)} credits left.` : "You're out of credits."} <a href="#" id="bannerLogin">Buy credits</a>`
     : t
@@ -716,6 +718,7 @@ function loginState() {
     : `<a href="#" id="bannerLogin">Log in or buy credits</a> to start chatting.`;
   $("bannerLogin").onclick = (e) => { e.preventDefault(); c ? buyWindow() : loginWindow(); };
   $("trialRow").hidden = !!k || !trialOn();
+  if (trialOn()) { $("trialBtn").textContent = trialLabel(); $("trialSub").textContent = trialSub(); }
 }
 async function refreshTrial() {
   const k = getKey();
@@ -740,7 +743,8 @@ async function buyWindow(why = "") {
       const bonus = Math.round((p.credits / p.price_usd) * base * 100 - 100);
       return `<div class="plan${i === 1 ? " best" : ""}"><div class="pi"><b>${esc(p.name)}${bonus > 0 ? `<span class="tag">+${bonus}% bonus</span>` : ""}</b>` +
         `<small>${fmt(p.credits)} credits · ${fmt(p.credits)} chat messages</small>` +
-        `<small>or ~${fmt(Math.floor(p.credits / per.local))} Standard / ~${fmt(Math.floor(p.credits / per.cloud))} Stealth agent steps</small></div>` +
+        `<small>or ~${fmt(Math.floor(p.credits / per.local))} Standard / ~${fmt(Math.floor(p.credits / per.cloud))} Stealth agent steps</small>` +
+        (p.overage_usd_per_credit ? `<small>Overage $${p.overage_usd_per_credit}/credit when you run out (card saved)</small>` : "") + `</div>` +
         `<button class="btn" type="button" data-plan="${esc(p.id)}">$${fmt(p.price_usd)}</button></div>`; }).join("") +
     `</div><div class="sub">1 credit per chat message; on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a>, ${per.local} per Standard step and ${per.cloud} per Stealth step. Credits do not expire.` +
     `${isCredits() ? ` Credits go to your key …${esc(getKey().slice(-4))}.` : " You get an API key with your credits."}</div>`);
@@ -774,17 +778,19 @@ async function checkoutReturn() {
 async function startTrial(btn, thenSend = false) {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Starting your trial…";
-  const r = await fetch("/api/trial", {method: "POST"}).catch(() => null);
+  // the shared free trial comes from the agent (the same key and credits work there)
+  const r = await fetch(cfg.trial.agent_url + "/api/trial", {method: "POST"}).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : {};
+  if (j.detail) { j.code = j.detail.code; j.error = j.detail.message || j.detail; }
   if (r && r.ok && j.key) {
-    localStorage.setItem(LS.key, j.key); trialLeft = j.credits_left; loginState(); closeModal();
+    localStorage.setItem(LS.key, j.key); trialLeft = null; acct = {kind: "trial", credits_left: j.credits}; loginState(); closeModal();
     if (thenSend && input.value.trim()) submit(); else input.focus();
     return;
   }
   btn.disabled = false; btn.textContent = label;
   if (j.code === "trial_ip_used") trialUsedHere();
   else if ($("modal-msg")) $("modal-msg").textContent = j.error || "Could not start the trial. Try again.";
-  else showModal("5 Credit Trial", esc(j.error || "Could not start the trial. Try again."));
+  else showModal("Free trial", esc(j.error || "Could not start the trial. Try again."));
 }
 function closeModal() { $("modal-bg")?.remove(); }
 function showModal(title, html) {
@@ -804,8 +810,8 @@ function usedUpWindow() {
   $("haveKey").onclick = () => loginWindow(); $("buyGo").onclick = () => buyWindow();
 }
 function trialUsedHere() {
-  showModal("5 Credit Trial already used",
-    `A 5 Credit Trial was already used on this network in the last ${cfg.trial.hours || 72} hours. ` +
+  showModal("Free trial already used",
+    `A free trial was already used on this network in the last ${cfg.trial.hours || 72} hours. ` +
     `Buy credits to keep chatting. They work here and on Arbit Agent.<br><br>${registerHtml}`);
   $("haveKey").onclick = () => loginWindow(); $("buyGo").onclick = () => buyWindow();
 }
@@ -826,8 +832,8 @@ function loginWindow(thenSend = false, error = "") {
       <input id="keyin" class="keyin" type="password" placeholder="Paste your Arbit or API.market key" autocomplete="off" spellcheck="false">
       <button id="keygo" class="btn opt" type="button">${real ? "Use this key" : "Log in"}</button>
       ${k ? `<button id="keyout" class="ghost opt" type="button">${real ? "Log out" : "End trial"}</button>` : ""}
-      ${trial ? `<div class="or">or</div><button id="trialgo" class="ghost opt trialbtn" type="button">5 Credit Trial</button>
-      <div class="sub">5 free messages. No sign-up, no card.</div>` : ""}
+      ${trial ? `<div class="or">or</div><button id="trialgo" class="ghost opt trialbtn" type="button">${trialLabel()}</button>
+      <div class="sub">${trialSub()}</div>` : ""}
       <div class="or">or</div>
       <button id="buyGo" class="btn opt" type="button">Buy credits</button>
       <div class="sub">Credits work here and on Arbit Agent. Or <a href="${GET_KEY_URL}" target="_blank" rel="noopener">use API.market</a>. Your key is saved in this browser only.</div>`);

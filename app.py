@@ -26,6 +26,10 @@ TRIAL_USER_HEADER = (os.environ.get("TRIAL_USER_HEADER") or "x-rapidapi-user").s
 # call fails; the model call goes the trial route (our gateway, TRIAL_SECRET). Buying credits is proxied to the agent,
 # which runs the Stripe checkout and sends the buyer back here.
 AGENT_URL = (os.environ.get("AGENT_URL") or "https://agent.arbitapi.com").strip().rstrip("/")
+# The free trial is the agent's (TRIAL_CREDITS credits, shared with the agent): the page gets it from the agent's public
+# address directly, so the one-trial-per-network limit sees the visitor's IP.
+AGENT_PUBLIC_URL = (os.environ.get("AGENT_PUBLIC_URL") or "https://agent.arbitapi.com").strip().rstrip("/")
+_plans = {"at": 0.0, "data": None}
 
 
 async def key_kind(key: str) -> str:
@@ -78,10 +82,25 @@ def health():
   return {"ok": True}
 
 
+async def agent_plans() -> dict | None:
+  """The agent's packs and free trial, kept a minute."""
+  import time
+  if _plans["data"] is None or time.time() - _plans["at"] > 60:
+    try:
+      r = await agent_call("GET", "/api/billing/plans")
+      if r.status_code == 200:
+        _plans.update(at=time.time(), data=r.json())
+    except (httpx.HTTPError, ValueError):
+      pass
+  return _plans["data"]
+
+
 @app.get("/api/config")
-def config():
-  return {"model": MODEL_NAME, "trial": {"enabled": trial.enabled(), "credits": trial.TRIAL_CREDITS,
-                                         "hours": trial.TRIAL_HOURS}}
+async def config():
+  p = await agent_plans() or {}
+  t = p.get("trial") or {}
+  return {"model": MODEL_NAME, "trial": {"enabled": bool(t.get("enabled")), "credits": t.get("credits"),
+                                         "hours": t.get("hours") or 72, "agent_url": AGENT_PUBLIC_URL}}
 
 
 def _error(status, message, code=None):
@@ -119,7 +138,7 @@ async def trial_status(request: Request):
     a = r.json()
     if a.get("credits") is None:
       return _error(404, "This key has no credit balance.", "no_credits")
-    return {"kind": a["kind"], "credits_left": a["credits"], "tier": a.get("tier"), "buy": True}
+    return {"kind": a["kind"], "credits_left": a["credits"], "tier": a.get("tier"), "buy": True, "overage": a.get("overage")}
   left = await trial.credits_left(key) if kind == "chat_trial" else None
   if left is None:
     return _error(404, "Not a trial key.", "trial_unknown")
@@ -128,11 +147,7 @@ async def trial_status(request: Request):
 
 @app.get("/api/billing/plans")
 async def billing_plans():
-  try:
-    r = await agent_call("GET", "/api/billing/plans")
-    return r.json()
-  except (httpx.HTTPError, ValueError):
-    return {"enabled": False, "plans": []}
+  return await agent_plans() or {"enabled": False, "plans": []}
 
 
 @app.post("/api/billing/checkout")
