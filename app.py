@@ -12,6 +12,11 @@ import trial
 
 API_BASE_URL = (os.environ.get("API_BASE_URL") or "https://api.market").strip()
 MODEL_NAME = (os.environ.get("MODEL_NAME") or "llama-3.1-8b").strip()
+# Input limits, in characters (about 4 per token). A message over MAX_INPUT_CHARS is refused before it costs a
+# credit; older turns are left out once the conversation passes MAX_CONTEXT_CHARS.
+MAX_INPUT_CHARS = int(os.environ.get("MAX_INPUT_CHARS") or 4000)
+MAX_SYSTEM_CHARS = int(os.environ.get("MAX_SYSTEM_CHARS") or 2000)
+MAX_CONTEXT_CHARS = int(os.environ.get("MAX_CONTEXT_CHARS") or 16000)
 INDEX = Path(__file__).parent / "static" / "index.html"
 
 # 5 Credit Trial messages skip API.market and go straight to the runpod-serverless service, which accepts
@@ -99,8 +104,10 @@ async def agent_plans() -> dict | None:
 async def config():
   p = await agent_plans() or {}
   t = p.get("trial") or {}
-  return {"model": MODEL_NAME, "trial": {"enabled": bool(t.get("enabled")), "credits": t.get("credits"),
-                                         "hours": t.get("hours") or 72, "agent_url": AGENT_PUBLIC_URL}}
+  return {"model": MODEL_NAME, "limits": {"input": MAX_INPUT_CHARS, "system": MAX_SYSTEM_CHARS,
+                                          "context": MAX_CONTEXT_CHARS},
+          "trial": {"enabled": bool(t.get("enabled")), "credits": t.get("credits"),
+                    "hours": t.get("hours") or 72, "agent_url": AGENT_PUBLIC_URL}}
 
 
 def _error(status, message, code=None):
@@ -204,14 +211,31 @@ async def chat(request: Request):
 
   messages = []
   system_prompt = (body.get("system") or "").strip()
-  if system_prompt:
-    messages.append({"role": "system", "content": system_prompt})
+  if len(system_prompt) > MAX_SYSTEM_CHARS:
+    return _error(400, f"Instructions are too long: {len(system_prompt):,} characters, the limit is "
+                       f"{MAX_SYSTEM_CHARS:,}.", "input_too_long")
   for m in body.get("messages") or []:
     role, content = m.get("role"), m.get("content")
     if role in ("user", "assistant") and isinstance(content, str) and content:
       messages.append({"role": role, "content": content})
   if not messages or messages[-1]["role"] != "user":
     return _error(400, "Send a message first.")
+  if len(messages[-1]["content"]) > MAX_INPUT_CHARS:
+    return _error(400, f"Message is too long: {len(messages[-1]['content']):,} characters, the limit is "
+                       f"{MAX_INPUT_CHARS:,}. Shorten it or split it up.", "input_too_long")
+  # keep the newest turns that fit; the oldest go first (the new message always stays)
+  budget = MAX_CONTEXT_CHARS - len(system_prompt) - len(messages[-1]["content"])
+  keep = [messages[-1]]
+  for m in reversed(messages[:-1]):
+    budget -= len(m["content"])
+    if budget < 0:
+      break
+    keep.append(m)
+  messages = list(reversed(keep))
+  while messages[0]["role"] != "user":  # a trimmed history starts on a user turn
+    messages.pop(0)
+  if system_prompt:
+    messages.insert(0, {"role": "system", "content": system_prompt})
 
   kind = await key_kind(api_key)
   is_trial = kind == "chat_trial"
