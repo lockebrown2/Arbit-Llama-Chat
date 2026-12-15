@@ -201,7 +201,7 @@
       <div class="histbar"><span>History</span><button class="ghost small" id="clearHist" type="button">Clear history</button></div>
       <div id="histList"></div>
     </div>
-    <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API <a href="https://api.market/store/arbit-ai-api/llama" target="_blank" rel="noopener">Llama 3.1 8B LLM</a> on API.market.</div>
+    <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API Llama 3.1 8B LLM.</div>
     <div class="legal"><a href="https://arbitapi.com/terms/" target="_blank" rel="noopener">Terms</a> · <a href="https://arbitapi.com/privacy/" target="_blank" rel="noopener">Privacy</a></div>
   </aside>
   <section>
@@ -725,7 +725,6 @@ renderHistory();
 input.focus();
 
 // Login: one window to enter, change or remove the API.market key. Sending without a key opens it and sends once a key is in.
-const GET_KEY_URL = "https://api.market/store/arbit-ai-api";
 // Arbit credits: a key from the Arbit agent (akc-..., or its trial-...) shares one balance with the agent, 1 credit per
 // message; acct is its balance from /api/trial (kind credits or trial). Buy credits opens a Stripe checkout and comes back
 // to ?checkout=<id>.
@@ -880,7 +879,7 @@ function loginWindow(thenSend = false, error = "") {
       <div class="sub">${trialSub()}</div>` : ""}
       <div class="or">or</div>
       <button id="buyGo" class="btn opt" type="button">Buy credits</button>
-      <div class="sub">Credits work here and on Arbit Agent. Or <a href="${GET_KEY_URL}" target="_blank" rel="noopener">use API.market</a>. Your key is saved in this browser only.</div>`);
+      <div class="sub">Credits work here and on Arbit Agent. Your key is saved in this browser only.</div>`);
   if ($("buyGo")) $("buyGo").onclick = () => buyWindow();
   $("modal-msg").textContent = error;
   if ($("trialgo")) $("trialgo").onclick = () => startTrial($("trialgo"), thenSend);
@@ -903,7 +902,7 @@ refreshTrial().then(checkoutReturn);
 
 // Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
 const TOUR = [
-  ["loginBtn", "1. Log in", "Log in with your API.market key. It is saved in this browser only, so you do it once. No key yet? Choose a Plan in the login window."],
+  ["loginBtn", "1. Log in", "Log in with your Arbit key. It is saved in this browser only, so you do it once. No key yet? Start a free trial or buy credits in the login window."],
   ["role", "2. Pick a role", "Presets change how the assistant answers: concise, editor, translator, and a few with personality. Choose Custom to write your own."],
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
