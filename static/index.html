@@ -18,7 +18,11 @@
   header h1 span{font-size:15px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:4px}
   header nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
   header nav a{color:var(--muted);text-decoration:none}
-  header nav a:hover{color:var(--text)}
+  header nav a:hover,header nav a.on{color:var(--text)}
+  header .homelink{color:var(--muted);text-decoration:none;font-size:13px}
+  header .homelink:hover{color:var(--text)}
+  aside .legal{font-size:12px;color:var(--muted)}
+  aside .legal a{color:var(--muted)}
   header nav a.credchip{color:var(--text);border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-weight:600;font-variant-numeric:tabular-nums}
   header nav a.credchip.low{border-color:#f87171;color:#f87171}
   [hidden]{display:none !important}
@@ -147,20 +151,23 @@
     .model{display:none}
     header nav .hide-sm{display:none}
     header h1 span{display:none}
+    header h1{display:none}
+    header{gap:12px}
+    header nav{gap:12px}
   }
   @media (min-width:861px){#toggleSettings{display:none}}
 </style>
 </head>
 <body>
 <header>
-  <a class="logo" href="https://arbitapi.com"><i></i>Arbit</a>
+  <a class="logo" href="https://arbitapi.com/"><i></i>Arbit</a>
+  <a class="homelink" href="https://arbitapi.com/">Home</a>
   <h1>Chat <span>— Talk to Llama 3.1 8B</span></h1>
   <nav>
-    <a class="credchip" id="credchip" href="#" hidden title="Your Arbit credits, shared with Arbit Agent. Click to buy more."></a>
-    <a id="agentlink" href="https://agent.arbitapi.com">Agent</a>
+    <a id="agentlink" href="https://agent.arbitapi.com/">Agent</a>
+    <a class="on" href="/">Chat</a>
     <a href="https://agent.arbitapi.com/developers">API</a>
-    <a class="hide-sm" href="https://arbitapi.com/terms/">Terms</a>
-    <a class="hide-sm" href="https://arbitapi.com/privacy/">Privacy</a>
+    <a class="credchip" id="credchip" href="#" title="Sign in, see your Arbit credits (shared with Arbit Agent) and buy more">Sign in</a>
   </nav>
 </header>
 <main>
@@ -191,6 +198,7 @@
       <div id="histList"></div>
     </div>
     <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API <a href="https://api.market/store/arbit-ai-api/llama" target="_blank" rel="noopener">Llama 3.1 8B LLM</a> on API.market.</div>
+    <div class="legal"><a href="https://arbitapi.com/terms/" target="_blank" rel="noopener">Terms</a> · <a href="https://arbitapi.com/privacy/" target="_blank" rel="noopener">Privacy</a></div>
   </aside>
   <section>
     <div id="scroll">
@@ -733,11 +741,9 @@ function loginState() {
   b.classList.toggle("in", !!k);
   // credits in the header, and the Agent link logs you in there with the same key
   const chip = $("credchip");
-  chip.hidden = !c;
-  if (c) {
-    chip.textContent = acct.credits_left < 0 ? `${fmt(-acct.credits_left)} overage` : `${fmt(acct.credits_left)} credits`;
-    chip.classList.toggle("low", acct.credits_left < 10 && !(acct.overage || {}).enabled);
-  }
+  chip.textContent = !c ? (k && !t ? "Account" : "Sign in")
+    : acct.credits_left < 0 ? `${fmt(-acct.credits_left)} overage` : `${fmt(acct.credits_left)} credits`;
+  chip.classList.toggle("low", c && acct.credits_left < 10 && !(acct.overage || {}).enabled);
   $("agentlink").href = "https://agent.arbitapi.com/" + (c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "");
   const banner = $("keyBanner");
   banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
@@ -884,7 +890,7 @@ $("loginBtn").addEventListener("click", () => loginWindow());
 $("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 loginState();
-$("credchip").onclick = (e) => { e.preventDefault(); buyWindow(); };
+$("credchip").onclick = (e) => { e.preventDefault(); loginWindow(); };
 refreshTrial().then(checkoutReturn);
 
 // Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
