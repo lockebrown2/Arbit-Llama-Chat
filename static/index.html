@@ -75,7 +75,7 @@
   }
   /* ?embed=agent: the talk panel under Arbit Agent's browser view. Only the conversation and the composer show. */
   html.embed header,html.embed #aside,html.embed #examples,html.embed .agenttog,html.embed #agentOpts,html.embed #newChat{display:none!important}
-  html.embed main{grid-template-columns:1fr}
+  html.embed main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr)}
   html.embed .composer-top:empty,html.embed .composer-top{margin-bottom:0}
   html.embed .agentcard img{display:none!important}
   .coach{position:fixed;z-index:90;max-width:300px;background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.5)}
