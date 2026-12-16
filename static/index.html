@@ -412,6 +412,7 @@ async function submit() {
     }
     if (!reply) throw new Error("The model returned an empty response.");
   } catch (err) {
+    if (isCredits()) setTimeout(() => refreshTrial(true), 1500);  // a failed reply is given back: show it
     if (err.name !== "AbortError") {
       bubble.classList.remove("cursor");
       if (!reply) { bubble.classList.add("err"); bubble.textContent = err.message; }
@@ -732,6 +733,8 @@ input.focus();
 let acct = null;
 const isCredits = () => !!acct && acct.kind !== "chat_trial" && acct.credits_left != null;
 const fmt = (n) => Number(n).toLocaleString("en-US");
+// a credit balance: one decimal (a message costs 0.1), e.g. 12.0
+const fmtC = (n) => Number(n).toLocaleString("en-US", {minimumFractionDigits: 1, maximumFractionDigits: 1});
 // 5 Credit Trial: this site's own trial key ("trial-...") is kept like an API key; its messages are counted on the server.
 const isTrial = () => getKey().startsWith("trial-") && !isCredits();
 let trialLeft = null;
@@ -741,18 +744,18 @@ const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per m
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
   const c = isCredits();
-  b.textContent = c ? (acct.credits_left < 0 ? `Overage · ${fmt(-acct.credits_left)} credits · key …${k.slice(-4)}` : `${acct.kind === "trial" ? "Free trial" : "Credits"} · ${fmt(acct.credits_left)} left · key …${k.slice(-4)}`) : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
+  b.textContent = c ? (acct.credits_left < 0 ? `Overage · ${fmtC(-acct.credits_left)} credits · key …${k.slice(-4)}` : `${acct.kind === "trial" ? "Free trial" : "Credits"} · ${fmtC(acct.credits_left)} left · key …${k.slice(-4)}`) : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
   b.classList.toggle("in", !!k);
   // credits in the header, and the Agent link logs you in there with the same key
   const chip = $("credchip");
   chip.textContent = !c ? (k && !t ? "Account" : "Sign in")
-    : acct.credits_left < 0 ? `${fmt(-acct.credits_left)} overage` : `${fmt(acct.credits_left)} credits`;
+    : acct.credits_left < 0 ? `${fmtC(-acct.credits_left)} overage` : `${fmtC(acct.credits_left)} credits`;
   chip.classList.toggle("low", c && acct.credits_left < 10 && !(acct.overage || {}).enabled);
   $("agentlink").href = "https://agent.arbitapi.com/" + (c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "");
   const banner = $("keyBanner");
   banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
   banner.innerHTML = c
-    ? `${acct.credits_left ? `${fmt(acct.credits_left)} credits left.` : "You're out of credits."} <a href="#" id="bannerLogin">Buy credits</a>`
+    ? `${acct.credits_left ? `${fmtC(acct.credits_left)} credits left.` : "You're out of credits."} <a href="#" id="bannerLogin">Buy credits</a>`
     : t
     ? `5 Credit Trial: ${trialLeft ?? "…"} of ${cfg.trial.credits || 5} messages left. <a href="#" id="bannerLogin">Buy credits or log in</a> for more.`
     : `<a href="#" id="bannerLogin">Log in or buy credits</a> to start chatting.`;
@@ -760,17 +763,23 @@ function loginState() {
   $("trialRow").hidden = !!k || !trialOn();
   if (trialOn()) { $("trialBtn").textContent = trialLabel(); $("trialSub").textContent = trialSub(); }
 }
-async function refreshTrial() {
+async function refreshTrial(quiet = false) {
   const k = getKey();
-  acct = null; trialLeft = null;
-  if (!/^(trial|akc)-/.test(k)) { loginState(); return; }
+  if (!quiet) { acct = null; trialLeft = null; }
+  if (!/^(trial|akc)-/.test(k)) { acct = null; trialLeft = null; loginState(); return; }
   const r = await fetch("/api/trial", {headers: {"x-api-market-key": k}}).catch(() => null);
+  if (quiet && (!r || !r.ok) && !(r && (r.status === 404 || r.status === 401))) return;  // a hiccup: keep what is shown
   const j = r && r.ok ? await r.json().catch(() => null) : null;
+  if (k !== getKey()) return;  // the key changed meanwhile
+  acct = null; trialLeft = null;
   if (r && (r.status === 404 || r.status === 401) && k.startsWith("trial-")) localStorage.removeItem(LS.key);
   else if (j && j.kind === "chat_trial") trialLeft = j.credits_left;
   else if (j) acct = j;
   loginState();
 }
+// the balance, live: Arbit Agent spends from the same one, and a failed message is given back
+setInterval(() => { if (!document.hidden) refreshTrial(true); }, 20000);
+addEventListener("focus", () => refreshTrial(true));
 // Buy credits: a pack for the Arbit key you are logged in with, or a new key that this page keeps while you pay.
 let plansCache = null;
 async function buyWindow(why = "") {
@@ -812,7 +821,7 @@ async function checkoutReturn() {
   const r = await fetch("/api/billing/confirm/" + encodeURIComponent(sid), {method: "POST", headers: {"x-api-market-key": getKey()}}).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : {};
   await refreshTrial();
-  if (r && r.ok && j.status === "paid") showModal("Payment received", `${fmt(j.credits_added)} credits were added${isCredits() ? `; you have ${fmt(acct.credits_left)}` : ""}. ` +
+  if (r && r.ok && j.status === "paid") showModal("Payment received", `${fmt(j.credits_added)} credits were added${isCredits() ? `; you have ${fmtC(acct.credits_left)}` : ""}. ` +
     `Your API key is saved in this browser. It works on <a href="https://agent.arbitapi.com" target="_blank" rel="noopener">Arbit Agent</a> too: copy it from the Credits button and paste it into Login there.`);
   else if (r && r.ok) showModal("Payment pending", "Stripe has not confirmed the payment yet. Your credits appear here as soon as it does.");
   else showModal("Payment", esc(j.error || "Could not check the payment. Reload in a minute."));
@@ -862,7 +871,7 @@ function loginWindow(thenSend = false, error = "") {
   if (isCredits()) {
     showModal("Your Arbit key", `<div class="keyshow"><code id="keytxt"></code><button id="keyreveal" class="ghost" type="button">Show</button><button id="keycopy" class="btn" type="button">Copy key</button></div>
       <p class="keynote">Use it on Arbit Agent or the API. Keep it private: anyone with it can spend your credits.</p>
-      <p>Credits: <b>${fmt(acct.credits_left)}</b> left, shared with Arbit Agent.</p>
+      <p>Credits: <b>${fmtC(acct.credits_left)}</b> left, shared with Arbit Agent.</p>
       <button id="buyGo" class="btn opt" type="button">Buy credits</button>
       <input id="keyin" class="keyin" type="password" placeholder="Paste another key" autocomplete="off" spellcheck="false">
       <button id="keygo" class="ghost opt" type="button">Use this key</button>
