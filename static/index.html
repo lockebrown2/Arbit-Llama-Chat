@@ -407,6 +407,8 @@ async function submit() {
   controller = new AbortController();
   setBusy(true);
   let reply = "";
+  // read aloud while the reply is written
+  const reading = (voice.auto || voice.handsFree) ? voice.stream(row.querySelector(".listen")) : null;
   hit("chat_message", /^trial-/.test(getKey()) ? "trial" : "key");
   try {
     const res = await fetch("/api/chat", {
@@ -435,6 +437,7 @@ async function submit() {
       reply += dec.decode(value, {stream: true});
       bubble.innerHTML = md(reply);
       if (stick) toBottom();
+      if (reading) reading.push(reply);
     }
     if (!reply) throw new Error("The model returned an empty response.");
   } catch (err) {
@@ -448,9 +451,9 @@ async function submit() {
     bubble.classList.remove("cursor");
     if (reply) {
       history.push({role: "assistant", content: reply}); bubble.innerHTML = md(reply); addTools(row, () => reply);
-      if ((voice.auto || voice.handsFree) && !controller.signal.aborted) voice.speak(reply, row.querySelector(".listen"));
+      if (reading) { if (controller.signal.aborted) reading.cancel(); else reading.end(reply); }
     }
-    else if (!bubble.classList.contains("err")) { row.remove(); }
+    else { if (reading) reading.cancel(); if (!bubble.classList.contains("err")) row.remove(); }
     saveSession();
     controller = null;
     setBusy(false);
@@ -479,20 +482,47 @@ const sv = (() => {
 process(i){const x=i[0]&&i[0][0];if(!x)return true;for(let k=0;k<x.length;k++){this.a+=x[k];this.c++;this.p+=1;if(this.p>=this.r){this.p-=this.r;
 const v=Math.max(-1,Math.min(1,this.a/this.c));this.a=0;this.c=0;this.b[this.n++]=v*32767;if(this.n===1024){this.port.postMessage(this.b.buffer,[this.b.buffer]);this.b=new Int16Array(1024);this.n=0}}}return true}}
 registerProcessor("pcm16k",P);`;
-  const context = () => { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); return ctx; };
-  async function open() {
+  // iPad and iPhone: playing a reply switched Safari's audio to playback only, which muted the open mic for good.
+  // So the page asks for play-and-record audio, plays replies through the mic's own audio context (not an <audio>
+  // element), and after each clip checks the mic, resuming or reopening it when it was muted.
+  const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  s.IOS = IOS;
+  const session = () => { try { if (navigator.audioSession && navigator.audioSession.type !== "play-and-record") navigator.audioSession.type = "play-and-record"; } catch {} };
+  const context = () => {
+    if (!ctx) {
+      session();
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      ctx.onstatechange = () => vlog("audio ctx", ctx.state);
+    }
+    return ctx;
+  };
+  const live = () => !!stream && stream.getAudioTracks().some((t) => t.readyState === "live" && !t.muted);
+  async function open(force = false) {
     const c = context();
-    if (c.state === "suspended") { try { await c.resume(); } catch {} }
-    if (stream && stream.getAudioTracks().some((t) => t.readyState === "live")) return;
+    if (c.state !== "running") { try { await c.resume(); } catch {} }
+    if (!force && live()) return;
+    session();
+    if (stream) stream.getTracks().forEach((t) => t.stop());
     stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
+    for (const t of stream.getAudioTracks()) {
+      t.onmute = () => vlog("mic muted");
+      t.onunmute = () => vlog("mic unmuted");
+      t.onended = () => vlog("mic ended");
+    }
     if (!graph) await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type: "application/javascript"})));
-    if (graph) try { graph.src.disconnect(); } catch {}
+    if (graph) try { graph.src.disconnect(); graph.node.disconnect(); graph.node.port.onmessage = null; } catch {}
     const src = c.createMediaStreamSource(stream), node = new AudioWorkletNode(c, "pcm16k"), mute = c.createGain();
     mute.gain.value = 0;
     src.connect(node); node.connect(mute); mute.connect(c.destination);   // pulled by the output, heard by nobody
     node.port.onmessage = (e) => { if (sink) sink(e.data); };
     graph = {src, node};
   }
+  // after a reply (or a clip) played: wake the audio context, and reopen the mic if the system muted or ended it
+  s.heal = async () => {
+    if (!sink || !ctx) return;
+    if (ctx.state !== "running") { try { await ctx.resume(); } catch {} vlog("heal resume", ctx.state); }
+    if (!live()) { vlog("heal reopen mic"); try { await open(true); } catch (e) { vlog("heal failed", e && e.name); } }
+  };
   s.release = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
   // Speech to text over /api/voice/stt. continuous (a held mic): the utterance ends on stop(), not on a pause.
   class Rec {
@@ -564,19 +594,38 @@ registerProcessor("pcm16k",P);`;
     audio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
     audio.play().catch(() => { s.unlocked = false; });
   };
+  // a clip: a blob URL for the <audio> element, or (iOS) the decoded audio for the shared context
   s.tts = async (text, voiceName, speed) => {
     const r = await fetch("/api/voice/tts", {method: "POST", headers: {"content-type": "application/json", "x-api-market-key": getKey()},
       body: JSON.stringify({text, voice: voiceName, speed})});
     if (!r.ok) throw new Error("tts " + r.status);
-    return URL.createObjectURL(await r.blob());
+    if (IOS) return {buf: await context().decodeAudioData(await r.arrayBuffer())};
+    return {url: URL.createObjectURL(await r.blob())};
   };
+  s.free = (clip) => { if (clip && clip.url) URL.revokeObjectURL(clip.url); };
+  let node = null;
   // resolves true when the clip finished, false when it was stopped or could not play
-  s.play = (url) => new Promise((resolve) => {
+  s.play = (clip) => new Promise((resolve) => {
     if (done) done(false);
-    done = (ok) => { done = null; audio.onended = audio.onerror = null; resolve(ok); };
+    done = (ok) => {
+      done = null; audio.onended = audio.onerror = null;
+      if (node) { try { node.onended = null; node.stop(); } catch {} node = null; }
+      resolve(ok);
+      if (IOS) s.heal();
+    };
+    if (clip.buf) {
+      const c = context();
+      const go = () => {
+        node = c.createBufferSource(); node.buffer = clip.buf; node.connect(c.destination);
+        node.onended = () => done && done(true);
+        node.start();
+      };
+      if (c.state !== "running") c.resume().then(go, () => done && done(false)); else go();
+      return;
+    }
     audio.onended = () => done && done(true);
     audio.onerror = () => done && done(false);
-    audio.src = url;
+    audio.src = clip.url;
     audio.play().catch(() => done && done(false));
   });
   s.stopAudio = () => { try { audio.pause(); } catch {} if (done) done(false); };
@@ -606,6 +655,7 @@ const voice = (() => {
   const words = (t) => (t.toLowerCase().match(/[\p{L}\p{N}']+/gu) || []);
   const label = (b, on) => { if (b && b.textContent !== undefined) { if (on) { b.dataset.idle = b.textContent; b.textContent = "Stop"; } else if (b.dataset.idle) b.textContent = b.dataset.idle; } };
   v.stop = () => {
+    if (cur) cur.cancel();
     sv.stopAudio();
     if (!synth) return;
     const was = !!v.speaking;
@@ -621,77 +671,128 @@ const voice = (() => {
     if (!synth || unlocked) return;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlocked = true; } catch {}
   };
+  // Reading a reply while it is still being written: stream() takes the text so far with push() and the whole reply with
+  // end(); each finished sentence is read as soon as it arrives. speak() is the same with all the text at once.
   // iPad and iPhone (Safari and Chrome are both WebKit there) often skip an utterance's onend, which left hands-free
   // waiting for a reply that had finished. So the end is also noticed by watching synth.speaking, with a safety timer
   // from the length of the text; whichever comes first ends it once.
-  v.speak = (text, btn) => {
-    if (!synth) return;
+  let cur = null;
+  v.stream = (btn) => {
+    if (!synth) return {push() {}, end() {}, cancel() {}};
     v.stop();
-    try { synth.resume(); } catch {}
-    let parts = pieces(plain(text));
-    if (!parts.length) return;
-    const token = btn || {};
-    v.speaking = token; label(btn, true);
-    v.spokenWords = new Set(words(parts.join(" ")));
-    const nwords = v.spokenWords.size ? words(parts.join(" ")).length : 1;
-    const t0 = Date.now(), maxMs = 4000 + nwords * 600 / (v.rate || 1);
-    let watch = null, ended = false;
-    const end = (why) => {
+    const token = btn || {}, st = {token};
+    cur = st;
+    const queue = [];
+    let raw = "", cut = 0, finished = false, started = false, mode = "", nwords = 0, t0 = 0, lastAdd = 0, wake = null;
+    let watch = null, ended = false, uttStarted = false;
+    const alive = () => cur === st && !ended;
+    const finish = (why) => {
       if (ended) return; ended = true; clearInterval(watch);
-      vlog("speak end", why, Date.now() - t0);
-      if (v.speaking === token) { label(btn, false); v.speaking = null; v.spokeAt = Date.now(); v.resumeMic(); }
+      if (wake) { wake(); wake = null; }
+      vlog("speak end", why, started ? Date.now() - t0 : 0);
+      if (cur === st) cur = null;
+      if (started && v.speaking === token) { label(btn, false); v.speaking = null; v.spokeAt = Date.now(); v.resumeMic(); }
     };
-    const go = () => {
-      if (v.speaking !== token) return;
-      vlog("speak start", nwords, "words");
-      let started = false;
-      parts.forEach((p, i) => {
-        const u = new SpeechSynthesisUtterance(p);
-        u.rate = v.rate;
-        const vo = v.voice();
-        if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
-        u.onstart = () => { started = true; };
-        if (i === parts.length - 1) { u.onend = () => end("onend"); u.onerror = (e) => end("onerror " + (e && e.error)); }
-        synth.speak(u);
-      });
+    st.cancel = () => finish("cancel");
+    // browser voice: utterances queue up in speechSynthesis itself
+    const sayBrowser = (p) => {
+      const u = new SpeechSynthesisUtterance(p);
+      u.rate = v.rate;
+      const vo = v.voice();
+      if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
+      u.onstart = () => { uttStarted = true; };
+      synth.speak(u);
+    };
+    const browserWatch = () => {
+      if (watch) return;
       watch = setInterval(() => {
-        if (v.speaking !== token) return end("stopped");
+        if (!alive() || v.speaking !== token) return finish("stopped");
         const idle = !synth.speaking && !synth.pending;
-        if (idle && (started || Date.now() - t0 > 1500)) end("idle");
-        else if (Date.now() - t0 > maxMs) { try { synth.cancel(); } catch {} end("timeout"); }
+        const maxMs = 4000 + nwords * 600 / (v.rate || 1);
+        if (finished && idle && (uttStarted || Date.now() - lastAdd > 1500)) finish("idle");
+        else if (Date.now() - t0 > maxMs + (finished ? 0 : 60000)) { try { synth.cancel(); } catch {} finish("timeout"); }
       }, 300);
     };
-    // Arbit voice: each piece is made on the server while the one before it plays; if the server fails, the rest
-    // is read by the browser
-    const goSrv = async () => {
-      if (v.speaking !== token) return;
-      vlog("speak start (server)", nwords, "words");
-      const voiceName = sel.value.slice(2), get = (i) => sv.tts(parts[i], voiceName, v.rate);
-      let next = get(0);
-      for (let i = 0; i < parts.length; i++) {
-        let url;
-        try { url = await next; } catch (e) {
-          if (v.speaking !== token) return;
-          sv.fail(e && e.message); parts = parts.slice(i); return go();
-        }
-        if (i + 1 < parts.length) { next = get(i + 1); next.catch(() => {}); }
-        if (v.speaking !== token) { URL.revokeObjectURL(url); return; }
-        const ok = await sv.play(url);
-        URL.revokeObjectURL(url);
-        if (v.speaking !== token) return;
-        if (!ok) break;
-      }
-      end("server");
+    const toBrowser = (rest) => {
+      mode = "browser";
+      const go = () => { if (!alive()) return; [...rest, ...queue.splice(0)].forEach(sayBrowser); browserWatch(); };
+      // the speaker would be heard as speech: the browser's own mic is closed first, and the reply starts once it has
+      // let go (iOS can't record and speak at the same time without losing the audio)
+      if (v.handsFree && v.micOpen() && !srvMic()) {
+        v.pauseMic();
+        const w0 = Date.now(), wait = setInterval(() => { if (!v.micOpen() || Date.now() - w0 > 900) { clearInterval(wait); go(); } }, 50);
+      } else go();
     };
-    if (useSrvTts()) { goSrv(); return; }
-    // the speaker would be heard as speech: the mic is closed first, and the reply starts once it has let go
-    // (iOS can't record and speak at the same time without losing the audio). Arbit's server voice keeps the mic
-    // open: the browser cancels the echo, so talking over a reply stops it.
-    if (v.handsFree && v.micOpen() && !srvMic()) {
-      v.pauseMic();
-      const w0 = Date.now(), wait = setInterval(() => { if (!v.micOpen() || Date.now() - w0 > 900) { clearInterval(wait); go(); } }, 50);
-    } else go();
+    // Arbit voice: each sentence is made on the server while the one before it plays; if the server fails, the rest
+    // is read by the browser
+    const serverLoop = async () => {
+      const voiceName = sel.value.slice(2);
+      const next = async () => {
+        while (!queue.length && !finished && alive()) await new Promise((r) => { wake = r; });
+        return queue.length ? queue.shift() : null;
+      };
+      let text = await next(), clip = text && sv.tts(text, voiceName, v.rate);
+      while (text && alive()) {
+        let got;
+        try { got = await clip; } catch (e) {
+          if (!alive()) return;
+          sv.fail(e && e.message); return toBrowser([text, ...queue.splice(0)]);
+        }
+        // fetch the following sentence while this one plays
+        const ntext = queue.length ? queue.shift() : null, nclip = ntext && sv.tts(ntext, voiceName, v.rate);
+        if (nclip) nclip.catch(() => {});
+        if (!alive()) { sv.free(got); return; }
+        const ok = await sv.play(got);
+        sv.free(got);
+        if (!alive()) return;
+        if (!ok) return finish("server stopped");
+        if (ntext) { text = ntext; clip = nclip; } else { text = await next(); clip = text && sv.tts(text, voiceName, v.rate); }
+      }
+      if (alive()) finish("server");
+    };
+    const add = (parts) => {
+      if (!parts.length || !alive()) return;
+      for (const p of parts) for (const w of words(p)) { v.spokenWords.add(w); nwords++; }
+      lastAdd = Date.now();
+      if (!started) {
+        started = true; t0 = Date.now();
+        v.speaking = token; label(btn, true);
+        vlog("speak start", useSrvTts() ? "server" : "browser");
+        if (useSrvTts()) { mode = "server"; queue.push(...parts); serverLoop(); }
+        else toBrowser(parts);
+        return;
+      }
+      if (mode === "server") { queue.push(...parts); if (wake) { wake(); wake = null; } }
+      else if (watch) parts.forEach(sayBrowser);
+      else queue.push(...parts);   // still waiting for the mic to let go
+    };
+    v.spokenWords = new Set();
+    // the text up to the last finished sentence (outside a code block) is read; the rest waits for more
+    st.push = (text) => {
+      if (!alive() || finished) return;
+      raw = text;
+      const rest = raw.slice(cut);
+      let at = -1;
+      for (const m of rest.matchAll(/[.!?;:](?=\s)|\n/g)) {
+        if (m[0] === "." && /(^|\n)\s*\d+$/.test(raw.slice(0, cut + m.index))) continue;   // "1." starting a list item
+        at = m.index + 1;
+      }
+      if (at < 0) return;
+      if (((raw.slice(0, cut + at).match(/```/g) || []).length) % 2) return;
+      add(pieces(plain(rest.slice(0, at))));
+      cut += at;
+    };
+    st.end = (text) => {
+      if (!alive()) return;
+      if (text != null) raw = text;
+      add(pieces(plain(raw.slice(cut))));
+      cut = raw.length; finished = true;
+      if (wake) { wake(); wake = null; }
+      if (!started) finish("empty");
+    };
+    return st;
   };
+  v.speak = (text, btn) => { const st = v.stream(btn); st.end(text); };
   v.setAuto = (on) => {
     v.auto = on; localStorage.setItem(LS.tts, on ? "1" : "0");
     spk.classList.toggle("on", on); spk.setAttribute("aria-pressed", on);
