@@ -95,6 +95,13 @@ history._check = _history_key_ok
 app.include_router(history.router)
 
 
+@app.post("/api/vlog")
+async def _vlog(request: Request):
+  """Voice events from a page opened with ?vlog=1, to debug hands-free on phones and tablets (one log line each)."""
+  print("VLOG", (await request.body())[:300].decode(errors="replace").replace("\n", " "), flush=True)
+  return {"ok": True}
+
+
 @app.get("/")
 def index():
   return FileResponse(INDEX, headers={"Cache-Control": "no-cache"})

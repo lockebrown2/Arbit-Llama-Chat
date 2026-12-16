@@ -116,6 +116,8 @@
   .banner.show{display:block}
   .loginbtn{width:100%;padding:10px 14px}
   .histnote{font-size:11px;color:var(--muted);padding:6px 4px 0}
+  #micBtn.tap{color:var(--acc);border-color:var(--acc);animation:tappulse 1.6s ease-in-out infinite}
+  @keyframes tappulse{50%{box-shadow:0 0 0 6px rgba(124,156,255,.18)}}
   .credinfo{font-size:12px;color:var(--muted);margin:-4px 0 4px;line-height:1.5}
   .credinfo a{color:var(--muted);text-decoration:underline}
   .credinfo a:hover{color:var(--text)}
@@ -272,6 +274,9 @@ const EXAMPLES = [
 ];
 const LS = {key: "arbit_chat_api_key", role: "arbit_chat_role", system: "arbit_chat_system", tts: "arbit_chat_tts", voice: "arbit_chat_voice", rate: "arbit_chat_rate"};
 const $ = (id) => document.getElementById(id);
+// ?vlog=1: voice events go to the server log, to debug hands-free on a phone or tablet
+const VLOG = /[?&]vlog=1/.test(location.search);
+const vlog = (...a) => { if (VLOG) try { navigator.sendBeacon("/api/vlog", JSON.stringify({t: Date.now() % 100000, m: a.join(" ")})); } catch {} };
 const role = $("role"), system = $("system"), input = $("input"),
       send = $("send"), thread = $("thread"), examples = $("examples"), scroller = $("scroll");
 let history = [];
@@ -485,6 +490,9 @@ const voice = (() => {
     if (!synth || unlocked) return;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlocked = true; } catch {}
   };
+  // iPad and iPhone (Safari and Chrome are both WebKit there) often skip an utterance's onend, which left hands-free
+  // waiting for a reply that had finished. So the end is also noticed by watching synth.speaking, with a safety timer
+  // from the length of the text; whichever comes first ends it once.
   v.speak = (text, btn) => {
     if (!synth) return;
     v.stop();
@@ -494,15 +502,40 @@ const voice = (() => {
     const token = btn || {};
     v.speaking = token; label(btn, true);
     v.spokenWords = new Set(words(parts.join(" ")));
-    if (v.handsFree) v.pauseMic();  // the speaker would be heard as speech: the mic waits until the reply is read
-    parts.forEach((p, i) => {
-      const u = new SpeechSynthesisUtterance(p);
-      u.rate = v.rate;
-      const vo = v.voice();
-      if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
-      if (i === parts.length - 1) u.onend = u.onerror = () => { if (v.speaking === token) { label(btn, false); v.speaking = null; v.spokeAt = Date.now(); v.resumeMic(); } };
-      synth.speak(u);
-    });
+    const nwords = v.spokenWords.size ? words(parts.join(" ")).length : 1;
+    const t0 = Date.now(), maxMs = 4000 + nwords * 600 / (v.rate || 1);
+    let watch = null, ended = false;
+    const end = (why) => {
+      if (ended) return; ended = true; clearInterval(watch);
+      vlog("speak end", why, Date.now() - t0);
+      if (v.speaking === token) { label(btn, false); v.speaking = null; v.spokeAt = Date.now(); v.resumeMic(); }
+    };
+    const go = () => {
+      if (v.speaking !== token) return;
+      vlog("speak start", nwords, "words");
+      let started = false;
+      parts.forEach((p, i) => {
+        const u = new SpeechSynthesisUtterance(p);
+        u.rate = v.rate;
+        const vo = v.voice();
+        if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
+        u.onstart = () => { started = true; };
+        if (i === parts.length - 1) { u.onend = () => end("onend"); u.onerror = (e) => end("onerror " + (e && e.error)); }
+        synth.speak(u);
+      });
+      watch = setInterval(() => {
+        if (v.speaking !== token) return end("stopped");
+        const idle = !synth.speaking && !synth.pending;
+        if (idle && (started || Date.now() - t0 > 1500)) end("idle");
+        else if (Date.now() - t0 > maxMs) { try { synth.cancel(); } catch {} end("timeout"); }
+      }, 300);
+    };
+    // the speaker would be heard as speech: the mic is closed first, and the reply starts once it has let go
+    // (iOS can't record and speak at the same time without losing the audio)
+    if (v.handsFree && v.micOpen()) {
+      v.pauseMic();
+      const w0 = Date.now(), wait = setInterval(() => { if (!v.micOpen() || Date.now() - w0 > 900) { clearInterval(wait); go(); } }, 50);
+    } else go();
   };
   v.setAuto = (on) => {
     v.auto = on; localStorage.setItem(LS.tts, on ? "1" : "0");
@@ -536,7 +569,8 @@ const voice = (() => {
     if (controller) controller.abort();
   }
   v.pauseMic = () => { if (micSession) v.stopMic(true); };
-  v.resumeMic = () => setTimeout(() => { if (v.handsFree && !v.speaking && !micSession) startMic(); }, 300);
+  v.micOpen = () => !!micSession;
+  v.resumeMic = () => setTimeout(() => { if (v.handsFree && !v.speaking && !micSession && !v.tapNeeded) startMic(); }, 300);
   function micOff() { mic.classList.remove("on"); mic.setAttribute("aria-pressed", "false"); mic.title = "Speak your message"; }
   v.stopMic = (discard = false) => {
     const ms = micSession;
@@ -549,8 +583,17 @@ const voice = (() => {
     for (let i = 0; controller && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
     if (!controller && input.value.trim()) submit();
   }
-  function startMic() {
+  // fromTap: started by a tap. iOS may refuse a mic start that isn't (not-allowed): in hands-free that only means
+  // "tap to talk", so hands-free stays on and the mic waits for a tap instead of switching off.
+  function needTap() {
+    v.tapNeeded = true;
+    mic.classList.add("tap"); mic.title = "Tap to talk";
+    input.placeholder = "Tap the mic to talk";
+    vlog("need tap");
+  }
+  function startMic(fromTap = false) {
     if (micSession) micSession.finish();
+    if (fromTap) { v.tapNeeded = false; mic.classList.remove("tap"); }
     const rec = new SR();
     rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
     const base = input.value ? input.value.replace(/\s*$/, " ") : "";
@@ -563,8 +606,8 @@ const voice = (() => {
       rec.onresult = rec.onerror = rec.onend = null;
       if (!ms.discard) { input.value = (base + final).replace(/\s+$/, ""); autosize(); }
       if (v.handsFree) {
-        if (!ms.discard && final.trim()) sendWhenIdle().then(() => v.handsFree && !v.speaking && !micSession && startMic());
-        else setTimeout(() => { if (v.handsFree && !v.speaking && !micSession) startMic(); }, 250);
+        if (!ms.discard && final.trim()) sendWhenIdle().then(() => v.handsFree && !v.speaking && !micSession && !v.tapNeeded && startMic());
+        else setTimeout(() => { if (v.handsFree && !v.speaking && !micSession && !v.tapNeeded) startMic(); }, 250);
       } else setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
     };
     rec.onresult = (e) => {
@@ -581,7 +624,10 @@ const voice = (() => {
       if (!interim && final) setTimeout(() => { if (micSession === ms) v.stopMic(); }, 1200);
     };
     rec.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      vlog("rec error", e.error, fromTap ? "tap" : "auto");
+      if ((e.error === "not-allowed" || e.error === "service-not-allowed") && v.handsFree && !fromTap) {
+        ms.discard = true; needTap();
+      } else if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         input.placeholder = "Microphone blocked. Allow it in your browser's site settings.";
         if (v.handsFree) setHandsFree(false, true);
       } else if (e.error === "no-speech") {
@@ -590,9 +636,9 @@ const voice = (() => {
       }
       setTimeout(ms.finish, 300);
     };
-    rec.onend = () => ms.finish();
+    rec.onend = () => { vlog("rec end"); ms.finish(); };
     if (!v.handsFree) v.stop();
-    try { rec.start(); } catch { return; }
+    try { rec.start(); vlog("rec start", fromTap ? "tap" : "auto"); } catch (err) { vlog("rec start threw", err && err.name); if (v.handsFree && !fromTap) needTap(); return; }
     micSession = ms; v.rec = rec;
     mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = v.handsFree ? "Listening" : "Stop listening";
     if (v.handsFree && !busy()) input.placeholder = "Listening… pause to send";
@@ -604,7 +650,8 @@ const voice = (() => {
     if (on) {
       v.unlock();
       v.hint("Hands-free on. Tap the mic to interrupt a reply.");
-      if (!micSession && !v.speaking) startMic();
+      v.tapNeeded = false;
+      if (!micSession && !v.speaking) startMic(true);
     } else {
       v.stopMic();
       if (msg) v.hint(msg); else if (!quiet) v.hint("Hands-free off.");
@@ -615,8 +662,8 @@ const voice = (() => {
     mic.hidden = false;
     mic.onclick = () => {
       if (v.auto || v.handsFree) v.unlock();
-      if (v.handsFree) { if (v.speaking) interrupt(); else if (controller) { controller.abort(); } else if (!micSession) startMic(); return; }  // tap = interrupt
-      micSession ? v.stopMic() : startMic();
+      if (v.handsFree) { if (v.speaking) interrupt(); else if (controller) { controller.abort(); } else if (!micSession) startMic(true); return; }  // tap = interrupt or talk
+      micSession ? v.stopMic() : startMic(true);
     };
   }
   if (v.stt && v.tts) { hf.hidden = false; hf.onclick = () => setHandsFree(!v.handsFree); }
