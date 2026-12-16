@@ -51,7 +51,8 @@
   .ghost{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
   .ghost:hover{border-color:var(--acc)}
   .ghost.small{padding:6px 10px;font-size:12px;color:var(--muted)}
-  .newchat{width:100%;color:var(--acc);border-color:#2f3a66}
+  .composer-top{max-width:780px;margin:0 auto 8px;display:flex;justify-content:flex-end}
+  .newchat{width:auto;padding:6px 12px;font-size:13px;color:var(--acc);border-color:#2f3a66}
   .histbar{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:6px}
   .histbar .ghost.small{padding:3px 8px;font-size:11px}
   #histList{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:280px}
@@ -116,6 +117,8 @@
   .banner.show{display:block}
   .loginbtn{width:100%;padding:10px 14px}
   .histnote{font-size:11px;color:var(--muted);padding:6px 4px 0}
+  #micBtn{touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  .note b{font-weight:500;color:var(--text)}
   #micBtn.tap{color:var(--acc);border-color:var(--acc);animation:tappulse 1.6s ease-in-out infinite}
   @keyframes tappulse{50%{box-shadow:0 0 0 6px rgba(124,156,255,.18)}}
   .credinfo{font-size:12px;color:var(--muted);margin:-4px 0 4px;line-height:1.5}
@@ -197,7 +200,6 @@
   <aside id="aside">
     <button class="btn loginbtn" id="loginBtn" type="button">Login</button>
     <div class="credinfo" id="credinfo" hidden></div>
-    <button class="ghost newchat" id="newChat" type="button">+ New chat</button>
     <button class="ghost small" id="toggleSettings" type="button">Settings</button>
     <div class="field collapsible">
       <label for="role">Role preset</label>
@@ -239,6 +241,7 @@
       </div>
     </div>
     <div class="composer">
+      <div class="composer-top"><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
@@ -247,7 +250,7 @@
         <button class="iconbtn" id="hfBtn" type="button" title="Hands-free conversation: off" aria-label="Hands-free conversation" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/></svg></button>
         <button class="btn" id="send" type="submit">Send</button>
       </form>
-      <div class="note"><span id="count" hidden></span>Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
+      <div class="note"><span id="count" hidden></span><b id="pttNote"></b>Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
     </div>
   </section>
 </main>
@@ -591,14 +594,14 @@ const voice = (() => {
     input.placeholder = "Tap the mic to talk";
     vlog("need tap");
   }
-  function startMic(fromTap = false) {
+  function startMic(fromTap = false, press = false) {
     if (micSession) micSession.finish();
     if (fromTap) { v.tapNeeded = false; mic.classList.remove("tap"); }
     const rec = new SR();
-    rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = false;
+    rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = press;  // a hold may run past a pause
     const base = input.value ? input.value.replace(/\s*$/, " ") : "";
     let final = "";
-    const ms = {rec, discard: false, done: false};
+    const ms = {rec, discard: false, done: false, held: false, sendOnEnd: false};
     ms.finish = () => {
       if (ms.done) return;
       ms.done = true;
@@ -608,7 +611,10 @@ const voice = (() => {
       if (v.handsFree) {
         if (!ms.discard && final.trim()) sendWhenIdle().then(() => v.handsFree && !v.speaking && !micSession && !v.tapNeeded && startMic());
         else setTimeout(() => { if (v.handsFree && !v.speaking && !micSession && !v.tapNeeded) startMic(); }, 250);
-      } else setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
+      } else {
+        if (ms.sendOnEnd && !ms.discard && final.trim()) sendWhenIdle();  // push-to-talk: letting go sends
+        setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
+      }
     };
     rec.onresult = (e) => {
       if (ms.done) return;
@@ -621,7 +627,7 @@ const voice = (() => {
       if (!final && !interim) return;
       v.quiet = 0;
       input.value = base + final + interim; autosize();
-      if (!interim && final) setTimeout(() => { if (micSession === ms) v.stopMic(); }, 1200);
+      if (!interim && final) setTimeout(() => { if (micSession === ms && !ms.held) v.stopMic(); }, 1200);
     };
     rec.onerror = (e) => {
       vlog("rec error", e.error, fromTap ? "tap" : "auto");
@@ -649,7 +655,7 @@ const voice = (() => {
     hf.title = "Hands-free conversation: " + (on ? "on" : "off");
     if (on) {
       v.unlock();
-      v.hint("Hands-free on. Tap the mic to interrupt a reply.");
+      v.hint(matchMedia("(hover: none)").matches ? "Hands-free on. Hold the mic to interrupt a reply." : "Hands-free on. Hold Space or the mic to interrupt a reply.");
       v.tapNeeded = false;
       if (!micSession && !v.speaking) startMic(true);
     } else {
@@ -660,11 +666,41 @@ const voice = (() => {
   v.setHandsFree = setHandsFree;
   if (v.stt) {
     mic.hidden = false;
-    mic.onclick = () => {
+    // Push to talk: hold the mic (or Space on a keyboard) to talk; letting go sends. Pressing stops a reply that is
+    // being written or read, so it is also how you interrupt. A quick tap works as before: it starts listening (and
+    // the message goes after a pause), or stops the mic if it was already on.
+    let pressT = 0, pressMode = "";
+    const press = () => {
+      if (pressMode) return;
       if (v.auto || v.handsFree) v.unlock();
-      if (v.handsFree) { if (v.speaking) interrupt(); else if (controller) { controller.abort(); } else if (!micSession) startMic(true); return; }  // tap = interrupt or talk
-      micSession ? v.stopMic() : startMic(true);
+      pressT = Date.now();
+      if (v.speaking || controller) interrupt();
+      if (micSession && !v.handsFree) { pressMode = "stop"; return; }
+      pressMode = "talk";
+      if (!micSession) startMic(true, true);
+      if (micSession) micSession.held = true;
     };
+    const release = () => {
+      const mode = pressMode; pressMode = "";
+      if (mode === "stop") { v.stopMic(); return; }
+      const ms = micSession;
+      if (mode !== "talk" || !ms) return;
+      ms.held = false;
+      if (Date.now() - pressT >= 350) { ms.sendOnEnd = true; v.stopMic(); }
+    };
+    mic.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); try { mic.setPointerCapture(e.pointerId); } catch {} press(); });
+    for (const ev of ["pointerup", "pointercancel"]) mic.addEventListener(ev, release);
+    mic.addEventListener("contextmenu", (e) => e.preventDefault());
+    mic.onclick = (e) => { if (e.detail === 0) { press(); release(); } };  // keyboard Enter on the button: a tap
+    // Space: push to talk when not typing (the message box counts as not typing while it is empty)
+    const typing = (el) => el && (el.isContentEditable || /^(INPUT|SELECT|BUTTON)$/.test(el.tagName) || (el.tagName === "TEXTAREA" && (el !== input || input.value.trim())));
+    addEventListener("keydown", (e) => {
+      if (e.code !== "Space" || e.ctrlKey || e.metaKey || e.altKey || typing(document.activeElement) || $("modal-bg")) return;
+      e.preventDefault();
+      if (!e.repeat) press();
+    });
+    addEventListener("keyup", (e) => { if (e.code === "Space" && pressMode) { e.preventDefault(); release(); } });
+    $("pttNote").textContent = matchMedia("(hover: none)").matches ? "Hold the mic to talk; it interrupts a reply. " : "Hold Space to talk; it interrupts a reply. ";
   }
   if (v.stt && v.tts) { hf.hidden = false; hf.onclick = () => setHandsFree(!v.handsFree); }
   // Voice and speed: the voices installed on this device (they load late in Chrome, hence voiceschanged).
@@ -1055,7 +1091,7 @@ const TOUR = [
   ["role", "2. Pick a role", "Presets change how the assistant answers: concise, editor, translator, and a few with personality. Choose Custom to write your own."],
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
-  ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, the speaker to have replies read aloud, and the headset for a hands-free conversation: talk over a reply to interrupt it."],
+  ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, the speaker to have replies read aloud, and the headset for a hands-free conversation. Hold the mic, or Space on a keyboard, to talk: letting go sends, and it interrupts a reply."],
   ["voiceSel", "6. Pick a voice", "Choose the voice that reads replies aloud and its speed. The list shows the voices on your device; Preview plays a sample."],
   ["histList", "7. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
   ["newChat", "8. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
