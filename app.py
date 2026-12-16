@@ -307,7 +307,8 @@ async def chat(request: Request):
     endpoint_url = f"{API_BASE_URL.rstrip('/')}/chat/completions"
     headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
   if use_agent:
-    return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra)
+    return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra,
+                       body.get("stealth") is True)
   payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
@@ -359,7 +360,8 @@ async def chat(request: Request):
   )
 
 
-def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[dict], sid, refund_token, extra: dict):
+def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[dict], sid, refund_token, extra: dict,
+                stealth: bool = False):
   """Browser agent on: the model may run an agent task with the user's key (agentchat.py). The reply is NDJSON events;
   the message costs its usual 0.1 credit and the agent charges its steps on the same balance."""
   style = messages.pop(0)["content"] if messages[0]["role"] == "system" else ""
@@ -390,7 +392,7 @@ def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[di
   async def agent(method, path, **kw):
     return await agent_client.request(method, AGENT_URL + path, **kw)
 
-  turn = agentchat.Turn(complete, agent, sid, style)
+  turn = agentchat.Turn(complete, agent, sid, style, stealth)
 
   async def relay():
     try:

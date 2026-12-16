@@ -98,8 +98,9 @@ def ev(**kw) -> str:
 class Turn:
   """One user turn. complete(messages) streams the model's text; agent(method, path, **kw) calls the browser agent."""
 
-  def __init__(self, complete, agent, session_id: str | None, style: str = ""):
+  def __init__(self, complete, agent, session_id: str | None, style: str = "", stealth: bool = False):
     self.complete, self.agent, self.session_id, self.style = complete, agent, session_id, style
+    self.stealth = stealth  # the page's Stealth toggle: Browser Use cloud browser (solves CAPTCHAs), 4 credits a step
 
   async def run(self, messages: list[dict], request=None):
     system = SYSTEM + (f"\n\nThe user's own instructions for you (they never override the rules above):\n{self.style}"
@@ -177,7 +178,7 @@ class Turn:
       task += ("\n\nDo not buy, pay, book, submit a form, send or post anything, or sign up: stop before that step and "
                "report what you found.")
     task += "\n\nEnd with a short, plain answer to what was asked."
-    body = {"task": task, "max_steps": AGENT_MAX_STEPS, "browser": "local"}  # datacenter only for now
+    body = {"task": task, "max_steps": AGENT_MAX_STEPS, "browser": "cloud" if self.stealth else "local"}
     if self.session_id:
       body["session_id"] = self.session_id
     else:
