@@ -56,9 +56,23 @@
   .composer-top{max-width:780px;margin:0 auto 8px;display:flex;justify-content:flex-end}
   .newchat{width:auto;padding:6px 12px;font-size:13px;color:var(--acc);border-color:#2f3a66}
   .composer-top{gap:8px;align-items:center}
-  .agenttog{display:flex;align-items:center;gap:8px;width:auto;padding:5px 10px 5px 8px;font-size:13px;color:var(--muted);margin-right:auto}
+  .agenttog{display:flex;align-items:center;gap:8px;width:auto;padding:5px 10px 5px 8px;font-size:13px;color:var(--muted)}
+  .agenttog:not(.on){margin-right:auto}
   .agenttog .sw{width:28px;height:16px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
   .agenttog .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#cfd6e6;transition:left .15s}
+  .agentopts{display:flex;align-items:center;gap:14px;font-size:13px;margin-right:auto;flex-wrap:wrap}
+  .agentopts[hidden]{display:none}
+  .agentopts a{color:var(--acc);text-decoration:none}
+  .agentopts a:hover{text-decoration:underline}
+  .stealthtog{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text)}
+  .stealthtog input{width:auto;margin:0;accent-color:var(--acc)}
+  .stealthtog .dim{color:var(--muted)}
+  @media (max-width:600px){
+    .composer-top{flex-wrap:wrap;row-gap:8px}
+    .agenttog{margin-right:auto}
+    .agentopts{order:3;flex-basis:100%;margin-right:0;justify-content:space-between;gap:8px;font-size:12.5px}
+    .newchat{white-space:nowrap}
+  }
   .agenttog .beta{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);border:1px solid #2f3a66;border-radius:6px;padding:1px 5px}
   .agenttog.on{color:var(--text);border-color:#2f3a66}
   .agenttog.on .sw{background:var(--acc)}
@@ -261,7 +275,7 @@
       </div>
     </div>
     <div class="composer">
-      <div class="composer-top"><button class="ghost agenttog" id="agentBtn" type="button" aria-pressed="false" title="Let Arbit Chat use the browser agent for web tasks"><span class="sw"></span>Browser agent<span class="beta">Beta</span></button><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
+      <div class="composer-top"><button class="ghost agenttog" id="agentBtn" type="button" aria-pressed="false" title="Let Arbit Chat use the browser agent for web tasks"><span class="sw"></span>Browser agent<span class="beta">Beta</span></button><div class="agentopts" id="agentOpts" hidden><label class="stealthtog" title="Stealth uses a cloud browser with residential IPs that solves CAPTCHAs: 4 credits per step instead of 1"><input type="checkbox" id="stealthBox"> Stealth mode <span class="dim">(solves CAPTCHAs)</span></label><a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Use Arbit Agent for more options ↗</a></div><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
@@ -295,7 +309,7 @@ const EXAMPLES = [
   {t: "Translate", p: "Translate into Spanish and French: \"Thanks for your patience, your order ships tomorrow.\"", role: "Translator"},
   {t: "Get honest advice", p: "I want to quit my job to day-trade crypto full time. Thoughts?", role: "Blunt Best Friend"}
 ];
-const LS = {voicefb: "arbit_chat_voice_fallback", agent: "arbit_chat_agent", key: "arbit_chat_api_key", role: "arbit_chat_role", system: "arbit_chat_system", tts: "arbit_chat_tts", voice: "arbit_chat_voice", rate: "arbit_chat_rate"};
+const LS = {stealth: "arbit_chat_stealth", voicefb: "arbit_chat_voice_fallback", agent: "arbit_chat_agent", key: "arbit_chat_api_key", role: "arbit_chat_role", system: "arbit_chat_system", tts: "arbit_chat_tts", voice: "arbit_chat_voice", rate: "arbit_chat_rate"};
 const $ = (id) => document.getElementById(id);
 // ?vlog=1: voice events go to the server log, to debug hands-free on a phone or tablet
 const VLOG = /[?&]vlog=1/.test(location.search);
@@ -435,7 +449,7 @@ async function submit() {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json", "x-api-market-key": getKey()},
-      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, session_id: useAgent ? agentSession : undefined}),
+      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, stealth: useAgent && $("stealthBox").checked, session_id: useAgent ? agentSession : undefined}),
       signal: controller.signal
     });
     if (!res.ok) {
@@ -505,8 +519,13 @@ const arbitKey = () => /^(akc|trial)-/.test(getKey()) && !isTrial();
 function setAgent(on) {
   agentOn = on; localStorage.setItem(LS.agent, on ? "1" : "0");
   const b = $("agentBtn"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+  $("agentOpts").hidden = !on;
+  if (on && getKey()) $("agentMore").href = "https://agent.arbitapi.com/#k=" + encodeURIComponent(getKey());
   input.placeholder = on ? "Message, or give it a web task" : "Message Arbit Chat";
 }
+$("stealthBox").checked = localStorage.getItem(LS.stealth) === "1";
+// a session keeps its browser: switching Stealth starts the next task in a new session
+$("stealthBox").onchange = () => { localStorage.setItem(LS.stealth, $("stealthBox").checked ? "1" : "0"); agentSession = null; };
 setAgent(localStorage.getItem(LS.agent) === "1" && /^(akc|trial)-/.test(getKey()));
 $("agentBtn").onclick = () => {
   if (agentOn) { setAgent(false); return; }
@@ -516,7 +535,7 @@ $("agentBtn").onclick = () => {
     return;
   }
   showModal("Turn on the browser agent (beta)?", `Arbit Chat can then open a browser and do web tasks for you: look things up, check prices, read pages.<br><br>
-    <b>Agent steps bill at agent rates:</b> 1 credit per browser step (Standard browser), on top of the usual 0.1 credit per message. A task stops at 25 steps, and you can stop it any time.<br><br>
+    <b>Agent steps bill at agent rates:</b> 1 credit per browser step (Standard browser), 4 with Stealth mode, on top of the usual 0.1 credit per message. A task stops at 25 steps, and you can stop it any time.<br><br>
     It asks you first before it buys, books, sends or submits anything.<br><br><button class="btn opt" id="agentGo" type="button">Turn on</button>`);
   $("agentGo").onclick = () => { setAgent(true); closeModal(); input.focus(); };
 };
