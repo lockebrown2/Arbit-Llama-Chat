@@ -73,6 +73,14 @@
     .agentopts{order:3;flex-basis:100%;margin-right:0;justify-content:space-between;gap:8px;font-size:12.5px}
     .newchat{white-space:nowrap}
   }
+  /* ?embed=agent: the talk panel under Arbit Agent's browser view. Only the conversation and the composer show. */
+  html.embed header,html.embed #aside,html.embed #examples,html.embed .agenttog,html.embed #agentOpts,html.embed #newChat{display:none!important}
+  html.embed main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr)}
+  html.embed .composer-top:empty,html.embed .composer-top{margin-bottom:0}
+  html.embed .agentcard img{display:none!important}
+  .coach{position:fixed;z-index:90;max-width:300px;background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .coach::after{content:"";position:absolute;right:14px;bottom:-7px;width:12px;height:12px;background:var(--panel);border-right:1px solid var(--acc);border-bottom:1px solid var(--acc);transform:rotate(45deg)}
+  .coach button{margin-top:10px;width:auto;padding:5px 12px;font-size:13px}
   .agenttog .beta{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);border:1px solid #2f3a66;border-radius:6px;padding:1px 5px}
   .agenttog.on{color:var(--text);border-color:#2f3a66}
   .agenttog.on .sw{background:var(--acc)}
@@ -330,6 +338,17 @@ const SHARED_KEY = /^(trial|akc)-[A-Za-z0-9_-]{8,}$/;
   if (SHARED_KEY.test(k)) localStorage.setItem(LS.key, k);
   window.history.replaceState(null, "", location.pathname + location.search);
 })();
+// Arbit Agent's Chat mode loads this page in a frame (?embed=agent) under its browser view: Llama runs the
+// conversation and calls the browser agent, and Arbit Agent shows the agent's browser. They talk by postMessage.
+const EMBED = new URLSearchParams(location.search).get("embed") === "agent";
+const PARENT_OK = /^https:\/\/agent\.arbitapi\.com$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const PARENT = (() => {
+  if (!EMBED || window.parent === window) return "";
+  const o = (location.ancestorOrigins && location.ancestorOrigins[0]) || (document.referrer ? new URL(document.referrer).origin : "");
+  return PARENT_OK.test(o) ? o : "";
+})();
+if (EMBED) document.documentElement.classList.add("embed");
+const toParent = (msg) => { if (PARENT) window.parent.postMessage({source: "arbit-chat", ...msg}, PARENT); };
 role.value = localStorage.getItem(LS.role) || "Concise Assistant";
 if (!PRESETS.hasOwnProperty(role.value)) role.value = "Concise Assistant";
 system.value = localStorage.getItem(LS.system) ?? PRESETS[role.value];
@@ -472,7 +491,7 @@ async function submit() {
       if (e.type === "text") reply += e.text;
       else if (e.type === "context") ctx = (ctx ? ctx + "\n\n" : "") + e.content;
       else if (e.type === "error") throw new Error(e.message);
-      else if (e.type.startsWith("agent_")) { card = card || agentCard(row); card.update(e); if (e.session_id) agentSession = e.session_id; }
+      else if (e.type.startsWith("agent_")) { card = card || agentCard(row); card.update(e); if (e.session_id) agentSession = e.session_id; toParent(e); }
     };
     for (;;) {
       const {done, value} = await reader.read();
@@ -517,7 +536,7 @@ async function submit() {
 let agentOn = false, agentSession = null;
 const arbitKey = () => /^(akc|trial)-/.test(getKey()) && !isTrial();
 function setAgent(on) {
-  agentOn = on; localStorage.setItem(LS.agent, on ? "1" : "0");
+  agentOn = on; if (!EMBED) localStorage.setItem(LS.agent, on ? "1" : "0");
   const b = $("agentBtn"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
   $("agentOpts").hidden = !on;
   if (on && getKey()) $("agentMore").href = "https://agent.arbitapi.com/#k=" + encodeURIComponent(getKey());
@@ -539,6 +558,36 @@ $("agentBtn").onclick = () => {
     It asks you first before it buys, books, sends or submits anything.<br><br><button class="btn opt" id="agentGo" type="button">Turn on</button>`);
   $("agentGo").onclick = () => { setAgent(true); closeModal(); input.focus(); };
 };
+if (EMBED) {
+  // Arbit Agent sends its browser choice (Standard or Stealth) and its current session; tasks run in that session
+  window.addEventListener("message", (ev) => {
+    if (!PARENT || ev.origin !== PARENT || ev.source !== window.parent || !ev.data || ev.data.source !== "arbit-agent") return;
+    if ("stealth" in ev.data) $("stealthBox").checked = !!ev.data.stealth;
+    if ("session_id" in ev.data) agentSession = ev.data.session_id || null;
+  });
+  // after the whole script has run (arbitKey() needs isTrial, defined further down)
+  setTimeout(() => { setAgent(arbitKey());
+  addMessage("assistant").bubble.textContent = !arbitKey()
+    ? (getKey() ? "Chat mode runs on Arbit credits, so it needs an Arbit key. Log in on Arbit Agent with one." : "Log in on Arbit Agent to talk with it.")
+    : "Hi, I can do things on the web for you in the browser above. What should I do?";
+  toParent({type: "ready"}); }, 0);
+  // not hands-free on start: point at the headphones and say what each voice button does
+  let tries = 0;
+  const coach = () => {
+    const hf = $("hfBtn");
+    if (hf.hidden) { if (++tries < 20) setTimeout(coach, 300); return; }
+    const r = hf.getBoundingClientRect(), el = document.createElement("div");
+    el.className = "coach"; el.setAttribute("role", "dialog");
+    el.innerHTML = `<b>Hands-free:</b> tap the headphones, then just talk. It answers out loud, and you can talk over it.<br>
+      Or manage voice yourself: hold the mic to speak a message, and use the speaker to have replies read aloud.<br><button class="btn" type="button">Got it</button>`;
+    document.body.appendChild(el);
+    el.style.right = Math.max(8, innerWidth - r.right + r.width / 2 - 20) + "px";
+    el.style.bottom = (innerHeight - r.top + 12) + "px";
+    const close = () => el.remove();
+    el.querySelector("button").onclick = close; hf.addEventListener("click", close, {once: true});
+  };
+  setTimeout(coach, 400);
+}
 function agentCard(row) {
   const el = document.createElement("div");
   el.className = "agentcard";
