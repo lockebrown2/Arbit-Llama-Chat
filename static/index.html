@@ -459,7 +459,133 @@ async function submit() {
   }
 }
 
-// Voice, all in the browser (Web Speech API): the mic button dictates into the input (speech to text), Listen
+// Server voice: Arbit's own speech models on the chat model's GPU (faster-whisper to hear, Kokoro to speak), for
+// Arbit keys, free inside the message. The mic is opened with the browser's echo cancellation, so it can stay open
+// while a reply is read: talking over the reply stops it (barge-in). sv.Rec acts like the browser's
+// SpeechRecognition, so the mic code below works with either. When the server can't be reached the page goes back
+// to the browser's own speech for a minute.
+const sv = (() => {
+  const s = {available: false, down: 0, onHeard: null};
+  s.can = () => s.available && Date.now() - s.down > 60000 && /^(akc|trial)-/.test(getKey()) && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!window.AudioWorkletNode;
+  s.check = async () => {
+    try { s.available = !!(await (await fetch("/api/voice")).json()).available; } catch { s.available = false; }
+    return s.available;
+  };
+  s.fail = (why) => { s.down = Date.now(); vlog("server voice down", why); };
+  // One mic stream and audio graph for the page's life: asking again every turn is slow and re-prompts on iOS.
+  // The worklet averages the mic down to 16 kHz and posts 1024-sample PCM16 chunks (64 ms).
+  let ctx = null, stream = null, sink = null, graph = null;
+  const WORKLET = `class P extends AudioWorkletProcessor{constructor(){super();this.r=sampleRate/16000;this.p=0;this.a=0;this.c=0;this.b=new Int16Array(1024);this.n=0}
+process(i){const x=i[0]&&i[0][0];if(!x)return true;for(let k=0;k<x.length;k++){this.a+=x[k];this.c++;this.p+=1;if(this.p>=this.r){this.p-=this.r;
+const v=Math.max(-1,Math.min(1,this.a/this.c));this.a=0;this.c=0;this.b[this.n++]=v*32767;if(this.n===1024){this.port.postMessage(this.b.buffer,[this.b.buffer]);this.b=new Int16Array(1024);this.n=0}}}return true}}
+registerProcessor("pcm16k",P);`;
+  const context = () => { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); return ctx; };
+  async function open() {
+    const c = context();
+    if (c.state === "suspended") { try { await c.resume(); } catch {} }
+    if (stream && stream.getAudioTracks().some((t) => t.readyState === "live")) return;
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
+    if (!graph) await c.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type: "application/javascript"})));
+    if (graph) try { graph.src.disconnect(); } catch {}
+    const src = c.createMediaStreamSource(stream), node = new AudioWorkletNode(c, "pcm16k"), mute = c.createGain();
+    mute.gain.value = 0;
+    src.connect(node); node.connect(mute); mute.connect(c.destination);   // pulled by the output, heard by nobody
+    node.port.onmessage = (e) => { if (sink) sink(e.data); };
+    graph = {src, node};
+  }
+  s.release = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+  // Speech to text over /api/voice/stt. continuous (a held mic): the utterance ends on stop(), not on a pause.
+  class Rec {
+    constructor() { this.continuous = false; this.interimResults = true; this.lang = "en-US"; this.onresult = this.onerror = this.onend = null; this.ended = false; this.nf = 0; }
+    start() {
+      const ws = this.ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/voice/stt");
+      ws.binaryType = "arraybuffer";
+      this.ready = false;
+      ws.onopen = () => ws.send(JSON.stringify({type: "auth", key: getKey()}));
+      ws.onmessage = async (e) => {
+        let m; try { m = JSON.parse(e.data); } catch { return; }
+        if (m.type === "ready") {
+          this.ready = true;
+          if (this.continuous && this.holdOn !== false) ws.send(JSON.stringify({type: "hold", on: true}));
+          try { await open(); } catch (err) { return this.err(err && err.name === "NotAllowedError" ? "not-allowed" : "audio-capture"); }
+          if (this.ended) return;
+          if (this.stopping) { ws.send(JSON.stringify({type: "flush"})); return; }
+          this.sink = sink = (buf) => { if (ws.readyState === 1) ws.send(buf); };
+          // like the browser's: give up after 8 s with no speech (hands-free counts these to pause itself)
+          if (!this.continuous) this.quiet = setTimeout(() => { if (!this.heard) this.err("no-speech"); }, 8000);
+        } else if (m.type === "speech_start") {
+          this.heard = true;
+        } else if (m.type === "partial" || m.type === "final") {
+          this.heard = true;
+          const fin = m.type === "final";
+          if (s.onHeard) s.onHeard(m.text);
+          const t = (this.nf && fin ? " " : "") + m.text;
+          if (fin) this.nf++;
+          const res = [Object.assign([{transcript: t}], {isFinal: fin})];
+          if (this.onresult) this.onresult({resultIndex: 0, results: res});
+          if (fin && (!this.continuous || this.stopping)) this.end();
+        } else if (m.type === "speech_end") {
+          if (this.stopping || !this.continuous) this.end();
+        } else if (m.type === "error") {
+          s.fail(m.message); this.err("network");
+        }
+      };
+      ws.onerror = () => {};
+      ws.onclose = () => { if (!this.ready && !this.ended) { s.fail("closed before ready"); this.err("network"); } else this.end(); };
+    }
+    stop() {
+      if (this.ended) return;
+      this.stopping = true;
+      if (this.ws && this.ws.readyState === 1 && this.ready) this.ws.send(JSON.stringify({type: "flush"}));
+      else if (!this.ws || this.ws.readyState > 1) this.end();
+      setTimeout(() => this.end(), 4000);
+    }
+    abort() { this.end(); }
+    // a held mic let go early (a tap): end on the next pause after all
+    setHold(on) { this.holdOn = on; if (this.ready && this.ws.readyState === 1) this.ws.send(JSON.stringify({type: "hold", on})); }
+    err(code) { if (this.ended) return; if (this.onerror) this.onerror({error: code}); this.end(); }
+    end() {
+      if (this.ended) return;
+      this.ended = true; clearTimeout(this.quiet);
+      if (sink && sink === this.sink) sink = null;
+      try { this.ws.close(); } catch {}
+      if (this.onend) this.onend();
+    }
+  }
+  s.Rec = Rec;
+  // Text to speech: one <audio> element, unlocked by a tap (phones only play audio a tap started)
+  const audio = new Audio();
+  audio.setAttribute("playsinline", "");
+  let done = null;
+  s.unlock = () => {
+    try { const c = context(); if (c.state === "suspended") c.resume(); } catch {}
+    if (s.unlocked) return;
+    s.unlocked = true;
+    audio.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+    audio.play().catch(() => { s.unlocked = false; });
+  };
+  s.tts = async (text, voiceName, speed) => {
+    const r = await fetch("/api/voice/tts", {method: "POST", headers: {"content-type": "application/json", "x-api-market-key": getKey()},
+      body: JSON.stringify({text, voice: voiceName, speed})});
+    if (!r.ok) throw new Error("tts " + r.status);
+    return URL.createObjectURL(await r.blob());
+  };
+  // resolves true when the clip finished, false when it was stopped or could not play
+  s.play = (url) => new Promise((resolve) => {
+    if (done) done(false);
+    done = (ok) => { done = null; audio.onended = audio.onerror = null; resolve(ok); };
+    audio.onended = () => done && done(true);
+    audio.onerror = () => done && done(false);
+    audio.src = url;
+    audio.play().catch(() => done && done(false));
+  });
+  s.stopAudio = () => { try { audio.pause(); } catch {} if (done) done(false); };
+  s.VOICES = [["af_heart", "Heart (US)"], ["af_bella", "Bella (US)"], ["af_nicole", "Nicole (US, soft)"], ["am_michael", "Michael (US)"],
+    ["am_fenrir", "Fenrir (US)"], ["bf_emma", "Emma (UK)"], ["bm_george", "George (UK)"], ["bm_fable", "Fable (UK)"]];
+  return s;
+})();
+
+// Voice, in the browser (Web Speech API) or, for Arbit keys when available, on Arbit's server (sv above): the mic button dictates into the input (speech to text), Listen
 // reads a reply aloud and the speaker button reads every new reply (text to speech). Each button only shows
 // where the browser supports it.
 const voice = (() => {
@@ -480,6 +606,7 @@ const voice = (() => {
   const words = (t) => (t.toLowerCase().match(/[\p{L}\p{N}']+/gu) || []);
   const label = (b, on) => { if (b && b.textContent !== undefined) { if (on) { b.dataset.idle = b.textContent; b.textContent = "Stop"; } else if (b.dataset.idle) b.textContent = b.dataset.idle; } };
   v.stop = () => {
+    sv.stopAudio();
     if (!synth) return;
     const was = !!v.speaking;
     synth.cancel(); label(v.speaking, false); v.speaking = null;
@@ -490,6 +617,7 @@ const voice = (() => {
   // tap on the page), and later replies can be read without another tap.
   let unlocked = false;
   v.unlock = () => {
+    sv.unlock();
     if (!synth || unlocked) return;
     try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; synth.speak(u); unlocked = true; } catch {}
   };
@@ -500,7 +628,7 @@ const voice = (() => {
     if (!synth) return;
     v.stop();
     try { synth.resume(); } catch {}
-    const parts = pieces(plain(text));
+    let parts = pieces(plain(text));
     if (!parts.length) return;
     const token = btn || {};
     v.speaking = token; label(btn, true);
@@ -533,9 +661,33 @@ const voice = (() => {
         else if (Date.now() - t0 > maxMs) { try { synth.cancel(); } catch {} end("timeout"); }
       }, 300);
     };
+    // Arbit voice: each piece is made on the server while the one before it plays; if the server fails, the rest
+    // is read by the browser
+    const goSrv = async () => {
+      if (v.speaking !== token) return;
+      vlog("speak start (server)", nwords, "words");
+      const voiceName = sel.value.slice(2), get = (i) => sv.tts(parts[i], voiceName, v.rate);
+      let next = get(0);
+      for (let i = 0; i < parts.length; i++) {
+        let url;
+        try { url = await next; } catch (e) {
+          if (v.speaking !== token) return;
+          sv.fail(e && e.message); parts = parts.slice(i); return go();
+        }
+        if (i + 1 < parts.length) { next = get(i + 1); next.catch(() => {}); }
+        if (v.speaking !== token) { URL.revokeObjectURL(url); return; }
+        const ok = await sv.play(url);
+        URL.revokeObjectURL(url);
+        if (v.speaking !== token) return;
+        if (!ok) break;
+      }
+      end("server");
+    };
+    if (useSrvTts()) { goSrv(); return; }
     // the speaker would be heard as speech: the mic is closed first, and the reply starts once it has let go
-    // (iOS can't record and speak at the same time without losing the audio)
-    if (v.handsFree && v.micOpen()) {
+    // (iOS can't record and speak at the same time without losing the audio). Arbit's server voice keeps the mic
+    // open: the browser cancels the echo, so talking over a reply stops it.
+    if (v.handsFree && v.micOpen() && !srvMic()) {
       v.pauseMic();
       const w0 = Date.now(), wait = setInterval(() => { if (!v.micOpen() || Date.now() - w0 > 900) { clearInterval(wait); go(); } }, 50);
     } else go();
@@ -573,6 +725,14 @@ const voice = (() => {
   }
   v.pauseMic = () => { if (micSession) v.stopMic(true); };
   v.micOpen = () => !!micSession;
+  const srvMic = () => !!micSession && micSession.rec instanceof sv.Rec;
+  const useSrvTts = () => sv.can() && sel.value.startsWith("k:");
+  // barge-in: words heard while a reply is read (or written) stop it, unless they are only the reply's own words
+  sv.onHeard = (t) => {
+    if (!v.handsFree || !busy()) return;
+    const novel = words(t).filter((x) => !(v.spokenWords && v.speaking && v.spokenWords.has(x)));
+    if (novel.length) { vlog("barge-in", t.slice(0, 40)); interrupt(); }
+  };
   v.resumeMic = () => setTimeout(() => { if (v.handsFree && !v.speaking && !micSession && !v.tapNeeded) startMic(); }, 300);
   function micOff() { mic.classList.remove("on"); mic.setAttribute("aria-pressed", "false"); mic.title = "Speak your message"; }
   v.stopMic = (discard = false) => {
@@ -580,7 +740,7 @@ const voice = (() => {
     if (!ms) return;
     if (discard) ms.discard = true;
     try { ms.rec.stop(); } catch {}
-    setTimeout(() => { if (micSession === ms) { try { ms.rec.abort(); } catch {} ms.finish(); } }, 800);
+    setTimeout(() => { if (micSession === ms) { try { ms.rec.abort(); } catch {} ms.finish(); } }, ms.rec instanceof sv.Rec ? 3000 : 800);
   };
   async function sendWhenIdle() {
     for (let i = 0; controller && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
@@ -597,7 +757,7 @@ const voice = (() => {
   function startMic(fromTap = false, press = false) {
     if (micSession) micSession.finish();
     if (fromTap) { v.tapNeeded = false; mic.classList.remove("tap"); }
-    const rec = new SR();
+    const rec = sv.can() ? new sv.Rec() : new SR();
     rec.lang = navigator.language || "en-US"; rec.interimResults = true; rec.continuous = press;  // a hold may run past a pause
     const base = input.value ? input.value.replace(/\s*$/, " ") : "";
     let final = "";
@@ -686,7 +846,7 @@ const voice = (() => {
       const ms = micSession;
       if (mode !== "talk" || !ms) return;
       ms.held = false;
-      if (Date.now() - pressT >= 350) { ms.sendOnEnd = true; v.stopMic(); }
+      if (Date.now() - pressT >= 350) { ms.sendOnEnd = true; v.stopMic(); } else if (ms.rec.setHold) ms.rec.setHold(false);
     };
     mic.addEventListener("pointerdown", (e) => { if (e.button) return; e.preventDefault(); try { mic.setPointerCapture(e.pointerId); } catch {} press(); });
     for (const ev of ["pointerup", "pointercancel"]) mic.addEventListener(ev, release);
@@ -710,12 +870,17 @@ const voice = (() => {
   v.voice = () => (synth.getVoices() || []).find((x) => x.voiceURI === sel.value) || null;
   function fillVoices() {
     const all = synth.getVoices() || [];
-    if (!all.length) return;
+    if (!all.length && !sv.available) return;
     const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
     const mine = (x) => x.lang.toLowerCase().startsWith(lang);
     const sorted = [...all].sort((a, b) => (mine(b) - mine(a)) || a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
     const want = localStorage.getItem(LS.voice) || "";
     sel.innerHTML = '<option value="">Browser default</option>';
+    if (sv.available) {
+      const g = document.createElement("optgroup"); g.label = "Arbit voices (natural)";
+      for (const [id, name] of sv.VOICES) { const o = document.createElement("option"); o.value = "k:" + id; o.textContent = name; g.append(o); }
+      sel.append(g);
+    }
     let group = null, last = "";
     for (const x of sorted) {
       const g = mine(x) ? "Your language" : "Other languages";
@@ -724,8 +889,12 @@ const voice = (() => {
       o.value = x.voiceURI; o.textContent = `${x.name.replace(/^(Microsoft|Google)\s+/, "").replace(/\s+-\s+.*$/, "")} (${x.lang})`;
       group.append(o);
     }
-    sel.value = all.some((x) => x.voiceURI === want) ? want : "";
+    const arbit = sv.available && sv.VOICES.some(([id]) => "k:" + id === want);
+    sel.value = arbit || all.some((x) => x.voiceURI === want) ? want : (sv.available && !want ? "k:af_heart" : "");
   }
+  // server voice: check now, and every minute (a GPU may come up later); the voice list follows
+  const svCheck = () => sv.check().then((on) => { if (v.tts && !!sel.querySelector('option[value^="k:"]') !== on) fillVoices(); });
+  svCheck(); setInterval(() => { if (!document.hidden) svCheck(); }, 60000);
   function showRate() { rate.value = v.rate; rateVal.textContent = v.rate.toFixed(2).replace(/0$/, "") + "×"; }
   if (v.tts) {
     $("voiceField").hidden = false;
