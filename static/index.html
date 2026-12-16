@@ -57,6 +57,7 @@
   .agenttog{display:flex;align-items:center;gap:8px;width:auto;padding:5px 10px 5px 8px;font-size:13px;color:var(--muted);margin-right:auto}
   .agenttog .sw{width:28px;height:16px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
   .agenttog .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#cfd6e6;transition:left .15s}
+  .agenttog .beta{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);border:1px solid #2f3a66;border-radius:6px;padding:1px 5px}
   .agenttog.on{color:var(--text);border-color:#2f3a66}
   .agenttog.on .sw{background:var(--acc)}
   .agenttog.on .sw::after{left:14px;background:#0b0d12}
@@ -256,7 +257,7 @@
       </div>
     </div>
     <div class="composer">
-      <div class="composer-top"><button class="ghost agenttog" id="agentBtn" type="button" aria-pressed="false" title="Let Arbit Chat use the browser agent for web tasks"><span class="sw"></span>Browser agent</button><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
+      <div class="composer-top"><button class="ghost agenttog" id="agentBtn" type="button" aria-pressed="false" title="Let Arbit Chat use the browser agent for web tasks"><span class="sw"></span>Browser agent<span class="beta">Beta</span></button><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
@@ -510,7 +511,7 @@ $("agentBtn").onclick = () => {
     showModal("Browser agent", "The browser agent runs on Arbit credits, so it needs an Arbit key. Log in with one, or get one free on Arbit Agent.");
     return;
   }
-  showModal("Turn on the browser agent?", `Arbit Chat can then open a browser and do web tasks for you: look things up, check prices, read pages.<br><br>
+  showModal("Turn on the browser agent (beta)?", `Arbit Chat can then open a browser and do web tasks for you: look things up, check prices, read pages.<br><br>
     <b>Agent steps bill at agent rates:</b> 1 credit per browser step (Standard browser), on top of the usual 0.1 credit per message. A task stops at 25 steps, and you can stop it any time.<br><br>
     It asks you first before it buys, books, sends or submits anything.<br><br><button class="btn opt" id="agentGo" type="button">Turn on</button>`);
   $("agentGo").onclick = () => { setAgent(true); closeModal(); input.focus(); };
