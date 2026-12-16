@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 import history
 import trial
+import voice
 
 API_BASE_URL = (os.environ.get("API_BASE_URL") or "https://api.market").strip()
 MODEL_NAME = (os.environ.get("MODEL_NAME") or "llama-3.1-8b").strip()
@@ -93,6 +94,12 @@ async def _history_key_ok(key: str) -> bool:
 
 history._check = _history_key_ok
 app.include_router(history.router)
+# Server voice runs on the chat model's GPU, reached through the same gateway as trial messages (VOICE_BASE_URL overrides)
+voice.BASE = (os.environ.get("VOICE_BASE_URL") or (TRIAL_BASE_URL if TRIAL_SECRET else "")).strip().rstrip("/")
+voice.HEADERS = {TRIAL_SECRET_HEADER: TRIAL_SECRET} if TRIAL_SECRET else {}
+voice.USER_HEADER = TRIAL_USER_HEADER
+voice._check = _history_key_ok
+app.include_router(voice.router)
 
 
 @app.post("/api/vlog")
