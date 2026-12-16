@@ -338,7 +338,7 @@ const SHARED_KEY = /^(trial|akc)-[A-Za-z0-9_-]{8,}$/;
   if (SHARED_KEY.test(k)) localStorage.setItem(LS.key, k);
   window.history.replaceState(null, "", location.pathname + location.search);
 })();
-// Arbit Agent's Talk mode loads this page in a frame (?embed=agent) under its browser view: Llama runs the
+// Arbit Agent's Chat mode loads this page in a frame (?embed=agent) under its browser view: Llama runs the
 // conversation and calls the browser agent, and Arbit Agent shows the agent's browser. They talk by postMessage.
 const EMBED = new URLSearchParams(location.search).get("embed") === "agent";
 const PARENT_OK = /^https:\/\/agent\.arbitapi\.com$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
@@ -568,7 +568,7 @@ if (EMBED) {
   // after the whole script has run (arbitKey() needs isTrial, defined further down)
   setTimeout(() => { setAgent(arbitKey());
   addMessage("assistant").bubble.textContent = !arbitKey()
-    ? (getKey() ? "Talk mode runs on Arbit credits, so it needs an Arbit key. Log in on Arbit Agent with one." : "Log in on Arbit Agent to talk with it.")
+    ? (getKey() ? "Chat mode runs on Arbit credits, so it needs an Arbit key. Log in on Arbit Agent with one." : "Log in on Arbit Agent to talk with it.")
     : "Hi, I can do things on the web for you in the browser above. What should I do?";
   toParent({type: "ready"}); }, 0);
   // not hands-free on start: point at the headphones and say what each voice button does
