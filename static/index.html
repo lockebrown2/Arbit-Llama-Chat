@@ -51,7 +51,8 @@
   .ghost{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
   .ghost:hover{border-color:var(--acc)}
   .ghost.small{padding:6px 10px;font-size:12px;color:var(--muted)}
-  .newchat{width:100%;color:var(--acc);border-color:#2f3a66}
+  .composer-top{max-width:780px;margin:0 auto 8px;display:flex;justify-content:flex-end}
+  .newchat{width:auto;padding:6px 12px;font-size:13px;color:var(--acc);border-color:#2f3a66}
   .histbar{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:6px}
   .histbar .ghost.small{padding:3px 8px;font-size:11px}
   #histList{border:1px solid var(--line);border-radius:8px;overflow:auto;max-height:280px}
@@ -199,7 +200,6 @@
   <aside id="aside">
     <button class="btn loginbtn" id="loginBtn" type="button">Login</button>
     <div class="credinfo" id="credinfo" hidden></div>
-    <button class="ghost newchat" id="newChat" type="button">+ New chat</button>
     <button class="ghost small" id="toggleSettings" type="button">Settings</button>
     <div class="field collapsible">
       <label for="role">Role preset</label>
@@ -241,6 +241,7 @@
       </div>
     </div>
     <div class="composer">
+      <div class="composer-top"><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
