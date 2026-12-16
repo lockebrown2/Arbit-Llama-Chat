@@ -21,6 +21,15 @@
   header nav a:hover,header nav a.on{color:var(--text)}
   aside .legal{font-size:12px;color:var(--muted)}
   aside .legal a{color:var(--muted)}
+  /* Agent ▾: the Agent page and its API docs (same menu on arbitapi.com, the agent and chat) */
+  header nav .dd { position:relative; display:inline-flex; align-items:center; }
+  header nav .dd > a::after { content:""; display:inline-block; margin-left:5px; border:4px solid transparent; border-top-color:currentColor; border-bottom:0; vertical-align:2px; }
+  header nav .ddm { display:none; position:absolute; top:100%; left:-12px; padding-top:10px; z-index:60; }
+  header nav .dd:hover .ddm, header nav .dd:focus-within .ddm, header nav .dd.open .ddm { display:block; }
+  header nav .ddm div { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:6px; min-width:170px; box-shadow:0 10px 30px rgba(0,0,0,.4); }
+  header nav .ddm a { display:block; padding:8px 10px; border-radius:6px; white-space:nowrap; }
+  header nav .ddm a:hover { background:var(--bg); }
+  header nav .ddm small { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
   header nav a.credchip{color:var(--text);border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-weight:600;font-variant-numeric:tabular-nums}
   header nav a.credchip.low{border-color:#f87171;color:#f87171}
   [hidden]{display:none !important}
@@ -106,10 +115,18 @@
   .banner{display:none;max-width:780px;margin:0 auto 10px;background:#1a2340;border:1px solid #2f3a66;border-radius:10px;padding:10px 14px;font-size:13px}
   .banner.show{display:block}
   .loginbtn{width:100%;padding:10px 14px}
+  .histnote{font-size:11px;color:var(--muted);padding:6px 4px 0}
+  .credinfo{font-size:12px;color:var(--muted);margin:-4px 0 4px;line-height:1.5}
+  .credinfo a{color:var(--muted);text-decoration:underline}
+  .credinfo a:hover{color:var(--text)}
   .trialrow{margin-top:18px;text-align:center}
   .trialrow .sub{margin:8px 0 0;font-size:12px}
   .trialbtn{padding:10px 22px;color:var(--acc);border-color:#2f3a66;font-weight:600}
   .trialbtn:disabled{opacity:.6;cursor:default}
+  .keybal{display:flex;gap:10px;margin:10px 0}
+  .keybal div{flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .keybal b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+  .keybal span{color:var(--muted);font-size:12px}
   .loginbtn.in{background:transparent;color:var(--text);border:1px solid #2c3a66;font-weight:500}
   .loginbtn.in:hover{background:#151b2e}
   .modal-bg{position:fixed;inset:0;z-index:60;background:rgba(5,7,12,.65);display:flex;align-items:center;justify-content:center;padding:16px}
@@ -168,9 +185,8 @@
   <h1>Chat <span>— Talk to Llama 3.1 8B</span></h1>
   <nav>
     <a href="https://arbitapi.com/">Home</a>
-    <a id="agentlink" href="https://agent.arbitapi.com/">Agent</a>
+    <span class="dd"><a id="agentlink" href="https://agent.arbitapi.com/" aria-haspopup="true">Agent</a><span class="ddm"><div><a id="agentlink2" href="https://agent.arbitapi.com/">Agent<small>Run tasks in a browser</small></a><a id="apilink" href="https://agent.arbitapi.com/developers">Agent API<small>Docs for your own code</small></a></div></span></span>
     <a class="on" href="/">Chat</a>
-    <a href="https://agent.arbitapi.com/developers">API</a>
     <a href="https://arbitapi.com/pricing/">Pricing</a>
     <a class="credchip" id="credchip" href="#" title="Sign in, see your Arbit credits (shared with Arbit Agent) and buy more">Sign in</a>
   </nav>
@@ -178,6 +194,7 @@
 <main>
   <aside id="aside">
     <button class="btn loginbtn" id="loginBtn" type="button">Login</button>
+    <div class="credinfo" id="credinfo" hidden></div>
     <button class="ghost newchat" id="newChat" type="button">+ New chat</button>
     <button class="ghost small" id="toggleSettings" type="button">Settings</button>
     <div class="field collapsible">
@@ -201,6 +218,7 @@
     <div class="hist collapsible" id="hist">
       <div class="histbar"><span>History</span><button class="ghost small" id="clearHist" type="button">Clear history</button></div>
       <div id="histList"></div>
+      <div class="histnote" id="histNote"></div>
     </div>
     <div class="model">Model: <span id="modelName">Llama 3.1 8B Instruct</span><br>Served by the Arbit API Llama 3.1 8B LLM.</div>
     <div class="legal"><a href="https://arbitapi.com/terms/" target="_blank" rel="noopener">Terms</a> · <a href="https://arbitapi.com/privacy/" target="_blank" rel="noopener">Privacy</a></div>
@@ -455,7 +473,9 @@ const voice = (() => {
   const label = (b, on) => { if (b && b.textContent !== undefined) { if (on) { b.dataset.idle = b.textContent; b.textContent = "Stop"; } else if (b.dataset.idle) b.textContent = b.dataset.idle; } };
   v.stop = () => {
     if (!synth) return;
+    const was = !!v.speaking;
     synth.cancel(); label(v.speaking, false); v.speaking = null;
+    if (was) { v.spokeAt = Date.now(); if (v.resumeMic) v.resumeMic(); }
   };
   // Phones only let a page speak after speech was started from a tap; auto-read starts when a reply finishes,
   // which is not a tap. So a silent utterance is spoken on the user's taps (speaker, mic, Send, Enter, or the first
@@ -474,12 +494,13 @@ const voice = (() => {
     const token = btn || {};
     v.speaking = token; label(btn, true);
     v.spokenWords = new Set(words(parts.join(" ")));
+    if (v.handsFree) v.pauseMic();  // the speaker would be heard as speech: the mic waits until the reply is read
     parts.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p);
       u.rate = v.rate;
       const vo = v.voice();
       if (vo) { u.voice = vo; u.lang = vo.lang; } else u.lang = navigator.language || "en-US";
-      if (i === parts.length - 1) u.onend = u.onerror = () => { if (v.speaking === token) { label(btn, false); v.speaking = null; } };
+      if (i === parts.length - 1) u.onend = u.onerror = () => { if (v.speaking === token) { label(btn, false); v.speaking = null; v.spokeAt = Date.now(); v.resumeMic(); } };
       synth.speak(u);
     });
   };
@@ -497,23 +518,25 @@ const voice = (() => {
   // the mic "on" and made the next tap a no-op. So the session ends in one idempotent finish(), called from onend,
   // onerror, or a short timer after stop(); a new tap always gets a fresh recognizer.
   //
-  // Hands-free: the mic reopens after every turn. A pause after speaking sends the message, the reply is read aloud,
-  // and the mic stays open meanwhile, so talking over a reply (or while it is written) stops it and becomes the next
-  // message. Words that match the reply being read are the speaker's echo and are ignored. Never saved: the mic only
-  // opens after a tap on the hands-free button.
+  // Hands-free: the mic reopens after every turn. A pause after speaking sends the message and the reply is read aloud.
+  // Browsers can't cancel the speaker's echo, so the mic is paused while a reply is read and reopens 300 ms after it
+  // ends; a tap on the mic interrupts the reply. Right after a reply, speech made mostly of the reply's own words is
+  // its echo tail and is ignored. Never saved: the mic only opens after a tap on the hands-free button.
   const hf = $("hfBtn");
   let micSession = null;
   v.handsFree = false; v.quiet = 0;
   const busy = () => !!v.speaking || !!controller;
+  // echo: while (or just after) a reply is read, speech counts only with 3 or more words that are not in the reply
   const isEcho = (t) => {
-    if (!v.speaking || !v.spokenWords) return false;
-    const w = words(t);
-    return !w.length || w.filter((x) => v.spokenWords.has(x)).length / w.length >= 0.6;
+    if (!v.spokenWords || !(v.speaking || Date.now() - (v.spokeAt || 0) < 2000)) return false;
+    return words(t).filter((x) => !v.spokenWords.has(x)).length < 3;
   };
   function interrupt() {
     v.stop();
     if (controller) controller.abort();
   }
+  v.pauseMic = () => { if (micSession) v.stopMic(true); };
+  v.resumeMic = () => setTimeout(() => { if (v.handsFree && !v.speaking && !micSession) startMic(); }, 300);
   function micOff() { mic.classList.remove("on"); mic.setAttribute("aria-pressed", "false"); mic.title = "Speak your message"; }
   v.stopMic = (discard = false) => {
     const ms = micSession;
@@ -540,8 +563,8 @@ const voice = (() => {
       rec.onresult = rec.onerror = rec.onend = null;
       if (!ms.discard) { input.value = (base + final).replace(/\s+$/, ""); autosize(); }
       if (v.handsFree) {
-        if (!ms.discard && final.trim()) sendWhenIdle().then(() => v.handsFree && !micSession && startMic());
-        else setTimeout(() => { if (v.handsFree && !micSession) startMic(); }, 250);
+        if (!ms.discard && final.trim()) sendWhenIdle().then(() => v.handsFree && !v.speaking && !micSession && startMic());
+        else setTimeout(() => { if (v.handsFree && !v.speaking && !micSession) startMic(); }, 250);
       } else setTimeout(() => { input.placeholder = "Message Arbit Chat"; }, 4000);
     };
     rec.onresult = (e) => {
@@ -550,7 +573,6 @@ const voice = (() => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const t = e.results[i][0].transcript;
         if (v.handsFree && isEcho(t)) continue;
-        if (v.handsFree && busy() && (e.results[i].isFinal || words(t).length >= 2)) interrupt();
         if (e.results[i].isFinal) final += t; else interim += t;
       }
       if (!final && !interim) return;
@@ -572,7 +594,7 @@ const voice = (() => {
     if (!v.handsFree) v.stop();
     try { rec.start(); } catch { return; }
     micSession = ms; v.rec = rec;
-    mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = v.handsFree ? "Listening (tap to interrupt the reply)" : "Stop listening";
+    mic.classList.add("on"); mic.setAttribute("aria-pressed", "true"); mic.title = v.handsFree ? "Listening" : "Stop listening";
     if (v.handsFree && !busy()) input.placeholder = "Listening… pause to send";
   }
   function setHandsFree(on, quiet = false, msg = "") {
@@ -581,8 +603,8 @@ const voice = (() => {
     hf.title = "Hands-free conversation: " + (on ? "on" : "off");
     if (on) {
       v.unlock();
-      v.hint("Hands-free on. Talk over a reply to interrupt.");
-      if (!micSession) startMic();
+      v.hint("Hands-free on. Tap the mic to interrupt a reply.");
+      if (!micSession && !v.speaking) startMic();
     } else {
       v.stopMic();
       if (msg) v.hint(msg); else if (!quiet) v.hint("Hands-free off.");
@@ -593,7 +615,7 @@ const voice = (() => {
     mic.hidden = false;
     mic.onclick = () => {
       if (v.auto || v.handsFree) v.unlock();
-      if (v.handsFree) { if (busy()) interrupt(); else if (!micSession) startMic(); return; }  // tap = interrupt
+      if (v.handsFree) { if (v.speaking) interrupt(); else if (controller) { controller.abort(); } else if (!micSession) startMic(); return; }  // tap = interrupt
       micSession ? v.stopMic() : startMic();
     };
   }
@@ -665,19 +687,55 @@ $("newChat").addEventListener("click", () => {
   history = []; curId = null; thread.innerHTML = ""; examples.style.display = ""; renderHistory(); input.focus();
 });
 
-// History: past chats, kept in this browser only (newest first, at most 50).
+// History: past chats, newest first. Logged in with an Arbit key (credits or a trial), they are saved on the server
+// for that key, so they follow it to any browser; on the first login, chats kept in this browser move there. Logged
+// out (or with an API.market key) they stay in this browser only, at most 50.
 const HKEY = "arbit_chat_sessions";
 let curId = null;
 const loadSessions = () => { try { return JSON.parse(localStorage.getItem(HKEY)) || []; } catch { return []; } };
 const storeSessions = (all) => { try { localStorage.setItem(HKEY, JSON.stringify(all.slice(0, 50))); } catch {} };
+let srv = null;       // server history: {key, list:[{id,title,updated}], full:{id: chat}}, null = this browser
+let srvFor = "";      // the key the server history was last loaded for
+const onServer = () => !!srv && srv.key === getKey();
+let hloading = /^(trial|akc)-/.test(getKey());  // until the key is checked: don't flash this browser's chats
+const items = () => onServer() ? srv.list : loadSessions();
+const hfetch = (path, opt = {}) => fetch(path, {...opt, headers: {"x-api-market-key": getKey(), "content-type": "application/json", ...(opt.headers || {})}});
+async function syncHistory() {
+  const k = getKey(), want = (isCredits() || trialLeft != null) ? k : "";
+  if (want === srvFor) { if (hloading) { hloading = false; renderHistory(); } return; }
+  srvFor = want; srv = null; hloading = !!want;
+  if (want) {
+    const r = await hfetch("/api/history").catch(() => null);
+    if (getKey() !== want) return;
+    if (r && r.ok) {
+      const j = await r.json();
+      srv = {key: want, list: j.chats, full: {}};
+      const local = loadSessions();
+      if (local.length) {  // move this browser's chats to the account, oldest first so the newest stays on top
+        let moved = 0;
+        for (const x of local.slice().reverse()) {
+          const w = await hfetch("/api/history/" + encodeURIComponent(x.id), {method: "PUT", body: JSON.stringify(x)}).catch(() => null);
+          if (w && w.ok) { moved++; srv.list = [{id: x.id, title: x.title, updated: x.updated}, ...srv.list.filter(c => c.id !== x.id)]; srv.full[x.id] = x; }
+        }
+        srv.list.sort((a, b) => b.updated - a.updated);
+        if (moved === local.length) storeSessions([]);
+      }
+    }
+  }
+  hloading = false;
+  renderHistory();
+}
 function saveSession() {
   if (!history.length) return;
-  const all = loadSessions().filter(x => x.id !== curId);
   curId = curId || Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const first = history.find(m => m.role === "user");
-  all.unshift({id: curId, title: (first ? first.content : "Chat").replace(/\s+/g, " ").slice(0, 80), updated: Date.now(),
-               role: role.value, system: system.value, messages: history});
-  storeSessions(all);
+  const x = {id: curId, title: (first ? first.content : "Chat").replace(/\s+/g, " ").slice(0, 80), updated: Date.now(),
+             role: role.value, system: system.value, messages: history.slice()};
+  if (onServer()) {
+    srv.list = [{id: x.id, title: x.title, updated: x.updated}, ...srv.list.filter(c => c.id !== x.id)];
+    srv.full[x.id] = x;
+    hfetch("/api/history/" + encodeURIComponent(x.id), {method: "PUT", body: JSON.stringify(x)}).catch(() => {});
+  } else storeSessions([x, ...loadSessions().filter(c => c.id !== x.id)]);
   renderHistory();
 }
 function ago(t) {
@@ -685,8 +743,10 @@ function ago(t) {
   return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
 }
 function renderHistory() {
-  const all = loadSessions(), list = $("histList");
+  const all = hloading ? [] : items(), list = $("histList");
+  if (hloading) { $("clearHist").hidden = true; $("histNote").textContent = ""; list.innerHTML = '<div class="histempty">Loading your chats…</div>'; return; }
   $("clearHist").hidden = !all.length;
+  $("histNote").textContent = onServer() ? "Saved to your key" : "Saved in this browser";
   if (!all.length) { list.innerHTML = '<div class="histempty">Your chats will show up here.</div>'; return; }
   list.innerHTML = all.map(x => `<div class="hitem${x.id === curId ? " sel" : ""}" data-id="${esc(x.id)}" title="${esc(x.title)}">
     <span class="t">${esc(x.title)}</span><span class="m">${ago(x.updated)}</span>
@@ -696,14 +756,26 @@ $("histList").addEventListener("click", (e) => {
   const item = e.target.closest(".hitem"); if (!item) return;
   const id = item.dataset.id;
   if (e.target.closest(".x")) {
-    storeSessions(loadSessions().filter(x => x.id !== id));
+    if (onServer()) {
+      srv.list = srv.list.filter(x => x.id !== id); delete srv.full[id];
+      hfetch("/api/history/" + encodeURIComponent(id), {method: "DELETE"}).catch(() => {});
+    } else storeSessions(loadSessions().filter(x => x.id !== id));
     if (id === curId) $("newChat").click(); else renderHistory();
     return;
   }
   openSession(id);
 });
-function openSession(id) {
-  const x = loadSessions().find(s => s.id === id); if (!x) return;
+async function openSession(id) {
+  let x;
+  if (onServer()) {
+    x = srv.full[id];
+    if (!x) {
+      const r = await hfetch("/api/history/" + encodeURIComponent(id)).catch(() => null);
+      if (!r || !r.ok) { if (r && r.status === 404) { srv.list = srv.list.filter(c => c.id !== id); renderHistory(); } return; }
+      x = srv.full[id] = await r.json();
+    }
+  } else x = loadSessions().find(s => s.id === id);
+  if (!x) return;
   if (controller) controller.abort();
   curId = id; history = x.messages.slice();
   if (PRESETS.hasOwnProperty(x.role)) role.value = x.role;
@@ -720,8 +792,15 @@ function openSession(id) {
   toBottom(); input.focus();
 }
 $("clearHist").addEventListener("click", () => {
-  if (!confirm("Clear your chat history? This removes every saved chat from this browser.")) return;
-  storeSessions([]); $("newChat").click();
+  if (onServer()) {
+    if (!confirm("Clear your chat history? This deletes every chat saved to your key, on every browser.")) return;
+    srv.list = []; srv.full = {};
+    hfetch("/api/history", {method: "DELETE"}).catch(() => {});
+  } else {
+    if (!confirm("Clear your chat history? This removes every saved chat from this browser.")) return;
+    storeSessions([]);
+  }
+  $("newChat").click();
 });
 renderHistory();
 input.focus();
@@ -744,14 +823,24 @@ const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per m
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
   const c = isCredits();
-  b.textContent = c ? (acct.credits_left < 0 ? `Overage · ${fmtC(-acct.credits_left)} credits · key …${k.slice(-4)}` : `${acct.kind === "trial" ? "Free trial" : "Credits"} · ${fmtC(acct.credits_left)} left · key …${k.slice(-4)}`) : t ? `5 Credit Trial · ${trialLeft ?? "…"} left · Log in` : k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
+  // like the agent page: the button says who is logged in, the line under it what the key has left
+  b.textContent = k ? `Logged in · key …${k.slice(-4)} · Change` : "Login";
+  const info = $("credinfo"), o = (c && acct.overage) || {};
+  info.innerHTML = c ? (acct.credits_left < 0 ? `Overage · ${fmtC(-acct.credits_left)} credits ($${(-acct.credits_left * (o.rate_usd || 0.008)).toFixed(2)}) to be charged to your card`
+                                              : `${acct.kind === "trial" ? "Free trial" : "Credits"} · ${fmtC(acct.credits_left)} left`) +
+      `${acct.concurrent ? ` · up to ${acct.concurrent} tasks at once` : ""}${o.enabled ? ` · overage on ($${o.rate_usd}/credit)` : ""} · <a href="#" id="infoBuy">Buy credits</a>`
+    : t ? `Free trial · ${trialLeft ?? "…"} messages left · <a href="#" id="infoBuy">Buy credits</a>` : "";
+  info.hidden = !info.innerHTML;
+  if ($("infoBuy")) $("infoBuy").onclick = (e) => { e.preventDefault(); buyWindow(); };
   b.classList.toggle("in", !!k);
   // credits in the header, and the Agent link logs you in there with the same key
   const chip = $("credchip");
   chip.textContent = !c ? (k && !t ? "Account" : "Sign in")
     : acct.credits_left < 0 ? `${fmtC(-acct.credits_left)} overage` : `${fmtC(acct.credits_left)} credits`;
   chip.classList.toggle("low", c && acct.credits_left < 10 && !(acct.overage || {}).enabled);
-  $("agentlink").href = "https://agent.arbitapi.com/" + (c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "");
+  const kf = c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "";
+  $("agentlink").href = $("agentlink2").href = "https://agent.arbitapi.com/" + kf;
+  $("apilink").href = "https://agent.arbitapi.com/developers" + kf;
   const banner = $("keyBanner");
   banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
   banner.innerHTML = c
@@ -776,6 +865,7 @@ async function refreshTrial(quiet = false) {
   else if (j && j.kind === "chat_trial") trialLeft = j.credits_left;
   else if (j) acct = j;
   loginState();
+  syncHistory();
 }
 // the balance, live: Arbit Agent spends from the same one, and a failed message is given back
 setInterval(() => { if (!document.hidden) refreshTrial(true); }, 20000);
@@ -870,8 +960,8 @@ function loginWindow(thenSend = false, error = "") {
   const k = getKey(), real = k && !isTrial(), trial = !k && trialOn();
   if (isCredits()) {
     showModal("Your Arbit key", `<div class="keyshow"><code id="keytxt"></code><button id="keyreveal" class="ghost" type="button">Show</button><button id="keycopy" class="btn" type="button">Copy key</button></div>
-      <p class="keynote">Use it on Arbit Agent or the API. Keep it private: anyone with it can spend your credits.</p>
-      <p>Credits: <b>${fmtC(acct.credits_left)}</b> left, shared with Arbit Agent.</p>
+      <p class="keynote">Use it on Agent, Chat, or the Agent API. Keep it private: anyone with it can spend your credits.</p>
+      <div class="keybal"><div><b>${fmtC(Math.max(acct.credits_left, 0))}</b><span>available</span></div><div><b>${fmtC(acct.used || 0)}</b><span>used</span></div></div>
       <button id="buyGo" class="btn opt" type="button">Buy credits</button>
       <input id="keyin" class="keyin" type="password" placeholder="Paste another key" autocomplete="off" spellcheck="false">
       <button id="keygo" class="ghost opt" type="button">Use this key</button>
@@ -891,7 +981,7 @@ function loginWindow(thenSend = false, error = "") {
       <div class="sub">${trialSub()}</div>` : ""}
       <div class="or">or</div>
       <button id="buyGo" class="btn opt" type="button">Buy credits</button>
-      <div class="sub">Credits work here and on Arbit Agent. Your key is saved in this browser only.</div>`);
+      <div class="sub">Use credits on Agent, Chat, or the Agent API. Your key stays logged in on this browser until you log out.</div>`);
   if ($("buyGo")) $("buyGo").onclick = () => buyWindow();
   $("modal-msg").textContent = error;
   if ($("trialgo")) $("trialgo").onclick = () => startTrial($("trialgo"), thenSend);
@@ -903,7 +993,7 @@ function loginWindow(thenSend = false, error = "") {
     if (thenSend && input.value.trim()) submit(); else input.focus();
   };
   $("keyin").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("keygo").click(); } };
-  if ($("keyout")) $("keyout").onclick = () => { localStorage.removeItem(LS.key); acct = null; trialLeft = null; loginState(); closeModal(); };
+  if ($("keyout")) $("keyout").onclick = () => { localStorage.removeItem(LS.key); acct = null; trialLeft = null; loginState(); closeModal(); $("newChat").click(); syncHistory(); };
 }
 $("loginBtn").addEventListener("click", () => loginWindow());
 $("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
@@ -968,6 +1058,12 @@ addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") tourShow(tourAt - 1, -1);
 }, true);
 addEventListener("resize", () => { if (tourAt >= 0) tourShow(tourAt); });
+// Agent ▾ on touch screens: the first tap opens the menu, a tap elsewhere closes it
+document.querySelectorAll('header nav .dd > a').forEach(a => a.addEventListener('click', e => {
+  const dd = a.parentNode;
+  if (matchMedia('(hover: none)').matches && !dd.classList.contains('open')) { e.preventDefault(); dd.classList.add('open'); }
+}));
+document.addEventListener('click', e => document.querySelectorAll('header nav .dd.open').forEach(d => d.contains(e.target) || d.classList.remove('open')));
 </script>
 </body>
 </html>

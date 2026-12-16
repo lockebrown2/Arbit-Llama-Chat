@@ -8,6 +8,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
+import history
 import trial
 
 API_BASE_URL = (os.environ.get("API_BASE_URL") or "https://api.market").strip()
@@ -68,6 +69,10 @@ def _agent_error(r: httpx.Response):
 async def lifespan(_app):
   if TRIAL_BASE_URL and TRIAL_SECRET:
     await trial.start()
+    try:
+      await history.start()
+    except Exception as e:  # noqa: BLE001
+      print(f"history: off, {type(e).__name__}: {e}")
   else:
     print("trial: off (no TRIAL_BASE_URL or TRIAL_SECRET)")
   yield
@@ -75,6 +80,19 @@ async def lifespan(_app):
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+
+async def _history_key_ok(key: str) -> bool:
+  if await key_kind(key) == "chat_trial":
+    return True
+  try:
+    return (await agent_call("GET", "/api/trial", key)).status_code == 200
+  except httpx.HTTPError:
+    return False
+
+
+history._check = _history_key_ok
+app.include_router(history.router)
 
 
 @app.get("/")
@@ -145,7 +163,8 @@ async def trial_status(request: Request):
     a = r.json()
     if a.get("credits") is None:
       return _error(404, "This key has no credit balance.", "no_credits")
-    return {"kind": a["kind"], "credits_left": a["credits"], "tier": a.get("tier"), "buy": True, "overage": a.get("overage")}
+    return {"kind": a["kind"], "credits_left": a["credits"], "used": a.get("used"), "concurrent": a.get("concurrent"),
+            "tier": a.get("tier"), "buy": True, "overage": a.get("overage")}
   left = await trial.credits_left(key) if kind == "chat_trial" else None
   if left is None:
     return _error(404, "Not a trial key.", "trial_unknown")
