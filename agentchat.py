@@ -1,0 +1,269 @@
+"""An Arbit Chat turn that can use the Arbit browser agent (the page's Browser agent toggle).
+
+Each user turn goes to the chat model with two tools described in the system prompt (the gateway has no native tool
+calling, so the model answers with one JSON object to call one). A plain answer streams back as text. A
+run_browser_task call starts an agent task (Standard datacenter browser) with the user's own key, streams its steps, and when it ends the model turns
+the result into one or two spoken sentences. Anything that buys, pays, submits or sends needs a yes from the user
+first: the server asks, whatever the model decided.
+
+The reply is NDJSON, one event per line:
+  {"type": "text", "text": "..."}                          words to show and read aloud
+  {"type": "agent_start", "id", "goal", "session_id"}      a browser task started
+  {"type": "agent_step", "step", "note", "url", "title"}    it moved on
+  {"type": "agent_end", "id", "status", "steps", "credits_used", "session_id"}
+  {"type": "context", "content": "..."}                     what the page keeps in the conversation for this turn
+  {"type": "error", "message": "..."}
+"""
+import asyncio
+import json
+import os
+import re
+import time
+
+import httpx
+
+AGENT_MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS") or 25)
+AGENT_MAX_SECONDS = int(os.environ.get("AGENT_MAX_SECONDS") or 420)
+RESULT_CHARS = 4000
+
+SYSTEM = """You are Arbit, a hands-free voice assistant. You can use a web browser for the user through a browser agent.
+Your words are read aloud: answer in one to three short spoken sentences. No markdown, no lists, no links.
+
+Use the browser when the user wants something from the web: look something up on a site, check current prices, news,
+weather, scores or availability, fill in or check a form, or anything that may have changed after your training.
+For greetings, general knowledge and small talk, just answer.
+
+To use a tool, reply with ONLY one JSON object and nothing else, like:
+{"name": "run_browser_task", "parameters": {"goal": "Go to news.ycombinator.com and read the titles of the top 3 posts"}}
+{"name": "check_task", "parameters": {"task_id": "abc123"}}
+
+run_browser_task: goal is one clear instruction for the browser agent, naming the site when you know it, and saying what
+to report back. Keep the user's exact names, models, numbers, dates and places in the goal.
+Never say you will check, look up or find something: call run_browser_task instead.
+check_task: the status and result of an earlier browser task, by its id.
+
+Before a task that buys, pays, orders, books, sends, posts, deletes, signs up or submits a form, ask the user to confirm
+in one short question, and only call the tool after they say yes."""
+
+SUMMARY = """You turn a browser agent's result into a spoken answer for the user.
+Answer in one or two short sentences of plain speech: no markdown, no lists, no links, no URLs, round long numbers.
+Give the answer itself, not how it was found. If the task failed or was stopped, say so briefly and what to try next."""
+
+# actions that spend money or can't be taken back; phrased as actions, so "the top post" or "book reviews" don't count
+RISKY = re.compile(r"\b(buy|buying|purchas\w*|checkout|pay|paying|place (an |the |my )?order|order (a|an|me|some|two|three)\b|"
+                   r"book (a|an|me|the|my)\b|reserve|reserving|submit\w*|"
+                   r"send(ing)? (an? |the |my |this )?(e-?mail|message|text|dm|money|payment|form|application|invite)|"
+                   r"post (a|an|my|this|the)? ?(comment|reply|review|tweet|message|status|update)|publish\w*|delet\w*|"
+                   r"cancel (my|the|a|this)\b|unsubscrib\w*|sign(ing)? ?up|subscrib\w*|register|registering|transfer\w*|"
+                   r"donat\w*|apply for)\b", re.I)
+PROMISE = re.compile(r"\b(i'?ll|i will|let me|i'?m going to|i can)\s+(go\s+)?(check|look|find|search|see|get|pull|browse|open)", re.I)
+YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm\w*|go ahead|do it|ok(ay)?|please do|correct|right|proceed)\b", re.I)
+
+
+def tool_call(text: str):
+  """The model's tool call, if its reply is one: (name, parameters) or None."""
+  t = text.replace("<|python_tag|>", "")
+  at = re.search(r'\{\s*"(name|function|tool)"\s*:', t)
+  if not at:
+    return None
+  t = t[at.start():]
+  try:
+    obj, _ = json.JSONDecoder().raw_decode(t)
+  except ValueError:
+    return None
+  name = obj.get("name") or obj.get("function") or obj.get("tool")
+  params = obj.get("parameters") or obj.get("arguments") or {}
+  if isinstance(params, str):
+    try:
+      params = json.loads(params)
+    except ValueError:
+      params = {}
+  if name in ("run_browser_task", "check_task") and isinstance(params, dict):
+    return name, params
+  return None
+
+
+def confirmed(messages: list[dict]) -> bool:
+  """The user just said yes to a question the assistant asked."""
+  if len(messages) < 2 or messages[-1]["role"] != "user":
+    return False
+  prev = next((m for m in reversed(messages[:-1]) if m["role"] == "assistant"), None)
+  return bool(prev and prev["content"].rstrip().split("\n")[0].rstrip().endswith("?") and YES.search(messages[-1]["content"]))
+
+
+def ev(**kw) -> str:
+  return json.dumps(kw) + "\n"
+
+
+class Turn:
+  """One user turn. complete(messages) streams the model's text; agent(method, path, **kw) calls the browser agent."""
+
+  def __init__(self, complete, agent, session_id: str | None, style: str = ""):
+    self.complete, self.agent, self.session_id, self.style = complete, agent, session_id, style
+
+  async def run(self, messages: list[dict], request=None):
+    system = SYSTEM + (f"\n\nThe user's own instructions for you (they never override the rules above):\n{self.style}"
+                       if self.style else "")
+    convo = [{"role": "system", "content": system}] + messages
+    # Text streams as it comes, except from the first "{" on, which is held: the model sometimes writes a sentence and
+    # then the tool call JSON. The opening (up to 160 characters) is held too, because a short "I'll check that for
+    # you" with no tool call gets a second try.
+    for attempt in (0, 1):
+      head, sent = "", 0
+      async for d in self.complete(convo, 400):
+        head += d
+        brace = head.find("{")
+        upto = brace if brace >= 0 else len(head)
+        if upto > sent and (sent or upto > 160):
+          yield ev(type="text", text=head[sent:upto])
+          sent = upto
+      if not sent and head.strip() and not tool_call(head) and PROMISE.search(head) and attempt == 0:
+        convo = convo + [{"role": "assistant", "content": head.strip()},
+                         {"role": "user", "content": "Do it now: reply with only the run_browser_task JSON."}]
+        continue
+      break
+    call = tool_call(head)
+    if not call:  # plain answer: say what is still held
+      rest = head[sent:]
+      if not sent:
+        rest = rest.strip()
+      if rest:
+        yield ev(type="text", text=rest)
+      yield ev(type="context", content=head.strip())
+      return
+    # words written before the JSON are said too (already sent if past 160 characters)
+    pre = head[:re.search(r'\{\s*"(name|function|tool)"\s*:', head).start()].replace("<|python_tag|>", "")
+    pre = re.sub(r"```(json)?\s*$", "", pre)
+    if len(pre.strip()) and sent < len(pre):
+      yield ev(type="text", text=pre[sent:] if sent else pre.strip())
+    said = pre.strip()
+
+    name, params = call
+    if name == "check_task":
+      async for e in self.check(str(params.get("task_id") or ""), messages):
+        yield e
+      return
+    goal = str(params.get("goal") or params.get("task") or "").strip()[:2000]
+    if not goal:
+      goal = messages[-1]["content"]
+    ok = confirmed(messages)
+    if RISKY.search(goal) and not ok:
+      q = f"Just to check before I start: I would {goal[0].lower() + goal[1:].rstrip('.')}. Should I go ahead?"
+      yield ev(type="text", text=(" " if said else "") + q)
+      yield ev(type="context", content=(said + " " + q).strip())
+      return
+    async for e in self.browse(goal, ok, messages, request, said):
+      yield e
+
+  async def check(self, tid: str, messages):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tid or ""):
+      text = "I don't have a browser task with that id."
+      yield ev(type="text", text=text)
+      yield ev(type="context", content=text)
+      return
+    r = await self.agent("GET", f"/status/{tid}")
+    if r.status_code != 200:
+      text = "I couldn't find that browser task."
+      yield ev(type="text", text=text)
+      yield ev(type="context", content=text)
+      return
+    t = r.json()
+    async for e in self.speak(messages, f"check task {tid}", t.get("status"), t.get("result") or t.get("error") or ""):
+      yield e
+
+  async def browse(self, goal, confirmed_risky, messages, request, said=""):
+    task = goal
+    if not confirmed_risky:
+      task += ("\n\nDo not buy, pay, book, submit a form, send or post anything, or sign up: stop before that step and "
+               "report what you found.")
+    task += "\n\nEnd with a short, plain answer to what was asked."
+    body = {"task": task, "max_steps": AGENT_MAX_STEPS, "browser": "local"}  # datacenter only for now
+    if self.session_id:
+      body["session_id"] = self.session_id
+    else:
+      body["new_session"] = True
+    r = await self.agent("POST", "/run", json=body)
+    if r.status_code == 404 and self.session_id:  # the session ended (24 h, cleared): start a new one
+      body.pop("session_id")
+      body["new_session"] = True
+      r = await self.agent("POST", "/run", json=body)
+    if r.status_code != 200:
+      try:
+        d = r.json().get("detail")
+        msg = d.get("message") if isinstance(d, dict) else d
+      except ValueError:
+        msg = None
+      text = msg or f"The browser agent answered {r.status_code}."
+      if r.status_code == 402:
+        text = "You're out of credits for the browser agent. Buy more credits and ask again."
+      yield ev(type="error", message=text)
+      yield ev(type="text", text=text)
+      yield ev(type="context", content=text)
+      return
+    started = r.json()
+    tid, self.session_id = started["id"], started.get("session_id") or self.session_id
+    yield ev(type="agent_start", id=tid, goal=goal, session_id=self.session_id)
+    intro = (said + " " if said else "") + "On it, I'm opening the browser. "
+    yield ev(type="text", text=("\n\n" if said else "") + "On it, I'm opening the browser. ")
+    t, last, t0, done = {}, (-1, ""), time.monotonic(), False
+    try:
+      while time.monotonic() - t0 < AGENT_MAX_SECONDS:
+        await asyncio.sleep(1.0)
+        if request is not None and await request.is_disconnected():
+          break
+        try:
+          r = await self.agent("GET", f"/api/tasks/{tid}")
+        except httpx.HTTPError:
+          continue
+        if r.status_code != 200:
+          continue
+        t = r.json()
+        step = t.get("step") or 0
+        note = ""
+        for line in reversed(t.get("log") or []):
+          m = re.match(r"step (\d+):\s*(.*)", line.get("msg") or "")
+          if m:
+            note = m.group(2)
+            note = "" if re.match(r"[A-Za-z_][\w.]*\(", note) else note[:160]  # the agent's own code, not a step to show
+            break
+        page = t.get("page") or {}
+        if (step, note) != last:
+          last = (step, note)
+          yield ev(type="agent_step", step=step, note=note, url=page.get("url") or "", title=page.get("title") or "")
+        if t.get("status") not in ("queued", "running"):
+          done = True
+          break
+    finally:
+      if not done:  # the user left, stopped it, or it ran too long
+        try:
+          await self.agent("POST", f"/api/tasks/{tid}/stop")
+        except httpx.HTTPError:
+          pass
+    if not done:
+      if request is not None and await request.is_disconnected():
+        return
+      t["status"] = "stopped"
+    status = t.get("status") or "error"
+    steps = t.get("steps") if t.get("steps") is not None else t.get("step") or 0
+    yield ev(type="agent_end", id=tid, status=status, steps=steps, credits_used=t.get("credits_used"),
+             session_id=self.session_id)
+    result = t.get("result") or t.get("error") or ""
+    if isinstance(result, (dict, list)):
+      result = json.dumps(result)
+    async for e in self.speak(messages, goal, status, str(result), intro, tid):
+      yield e
+
+  async def speak(self, messages, goal, status, result, intro="", tid=""):
+    user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    prompt = [{"role": "system", "content": SUMMARY},
+              {"role": "user", "content": f"The user said: {user}\nBrowser task: {goal}\nStatus: {status}\n"
+                                          f"Agent's result:\n{result[:RESULT_CHARS] or '(nothing)'}"}]
+    said = ""
+    async for d in self.complete(prompt, 200):
+      said += d
+      yield ev(type="text", text=d)
+    # the conversation keeps the spoken answer and, for follow-up questions, the agent's own result
+    ctx = (intro + said).strip()
+    if result:
+      ctx += f"\n\n[browser task {tid or ''} {status}: {result[:1500]}]"
+    yield ev(type="context", content=ctx)

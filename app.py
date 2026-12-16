@@ -1,13 +1,15 @@
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
+import agentchat
 import history
 import trial
 import voice
@@ -272,6 +274,10 @@ async def chat(request: Request):
 
   kind = await key_kind(api_key)
   is_trial = kind == "chat_trial"
+  use_agent = body.get("agent") is True
+  if use_agent and kind != "agent":
+    return _error(403, "The browser agent needs an Arbit key: it runs on your Arbit credits. Get one free at "
+                       "agent.arbitapi.com.", "agent_key")
   extra = {}
   refund_token = None
   if kind == "agent":
@@ -300,6 +306,8 @@ async def chat(request: Request):
   else:
     endpoint_url = f"{API_BASE_URL.rstrip('/')}/chat/completions"
     headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
+  if use_agent:
+    return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra)
   payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
@@ -349,6 +357,88 @@ async def chat(request: Request):
       media_type="text/plain; charset=utf-8",
       headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra},
   )
+
+
+def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[dict], sid, refund_token, extra: dict):
+  """Browser agent on: the model may run an agent task with the user's key (agentchat.py). The reply is NDJSON events;
+  the message costs its usual 0.1 credit and the agent charges its steps on the same balance."""
+  style = messages.pop(0)["content"] if messages[0]["role"] == "system" else ""
+  sid = sid if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", sid) else None
+  client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
+  agent_client = httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {api_key}"})
+  state = {"spoke": False}
+
+  async def complete(msgs, max_tokens):
+    payload = {"model": MODEL_NAME, "messages": msgs, "stream": True, "max_tokens": max_tokens, "temperature": 0.3}
+    async with client.stream("POST", f"{TRIAL_BASE_URL}/chat/completions", headers=headers, json=payload) as up:
+      if up.status_code >= 400:
+        raise RuntimeError(f"model service error {up.status_code}")
+      async for line in up.aiter_lines():
+        if not line.startswith("data:"):
+          continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+          break
+        try:
+          delta = json.loads(data)["choices"][0].get("delta", {}).get("content")
+        except (ValueError, KeyError, IndexError, TypeError):
+          continue
+        if delta:
+          state["spoke"] = True
+          yield delta
+
+  async def agent(method, path, **kw):
+    return await agent_client.request(method, AGENT_URL + path, **kw)
+
+  turn = agentchat.Turn(complete, agent, sid, style)
+
+  async def relay():
+    try:
+      async for e in turn.run(messages, request):
+        yield e
+    except (httpx.HTTPError, RuntimeError) as e:
+      if not state["spoke"]:
+        await give_back(api_key, False, refund_token)
+      print(f"chat agent: turn failed: {type(e).__name__}: {e}")
+      msg = "Sorry, I couldn't reach the model just now. Try again in a moment."
+      yield agentchat.ev(type="error", message=msg)
+    finally:
+      await client.aclose()
+      await agent_client.aclose()
+
+  return StreamingResponse(relay(), media_type="application/x-ndjson",
+                           headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", **extra})
+
+
+def _tid_ok(tid: str) -> bool:
+  return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,40}", tid))
+
+
+@app.get("/api/agent/frame/{tid}")
+async def agent_frame(tid: str, request: Request):
+  """The agent's live browser view for an agent card (an <img> can't send the key header)."""
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  if not key or not _tid_ok(tid):
+    return _error(400, "Bad request.")
+  try:
+    r = await agent_call("GET", f"/api/tasks/{tid}/frame", key)
+  except httpx.HTTPError:
+    return _error(502, "Could not reach the Arbit agent.")
+  if r.status_code != 200:
+    return Response(status_code=r.status_code)
+  return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/agent/stop/{tid}")
+async def agent_stop(tid: str, request: Request):
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  if not key or not _tid_ok(tid):
+    return _error(400, "Bad request.")
+  try:
+    r = await agent_call("POST", f"/api/tasks/{tid}/stop", key)
+  except httpx.HTTPError:
+    return _error(502, "Could not reach the Arbit agent.")
+  return JSONResponse({"ok": r.status_code < 400}, status_code=200 if r.status_code < 400 else r.status_code)
 
 
 if __name__ == "__main__":
