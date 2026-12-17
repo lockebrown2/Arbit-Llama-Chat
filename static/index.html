@@ -283,7 +283,7 @@
       </div>
     </div>
     <div class="composer">
-      <div class="composer-top"><button class="ghost agenttog" id="agentBtn" type="button" aria-pressed="false" title="Let Arbit Chat use the browser agent for web tasks"><span class="sw"></span>Browser agent<span class="beta">Beta</span></button><div class="agentopts" id="agentOpts" hidden><label class="stealthtog" title="Stealth uses a cloud browser with residential IPs that solves CAPTCHAs: 4 credits per step instead of 1"><input type="checkbox" id="stealthBox"> Stealth mode <span class="dim">(solves CAPTCHAs)</span></label><a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Use Arbit Agent for more options ↗</a></div><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
+      <div class="composer-top"><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
@@ -530,34 +530,17 @@ async function submit() {
   }
 }
 
-// Browser agent: with the toggle on (Arbit keys), the model can run a browser-agent task for a message (a Standard,
-// datacenter browser for now). Its steps show in a card above the reply, with the live view and a Stop button; the
-// agent charges its steps at agent rates on the same credits. One agent session per chat, so follow-ups continue it.
+// Browser agent: only in Arbit Agent's Chat mode (?embed=agent), where this page is the panel under the agent's
+// browser view. The model can then run a browser-agent task for a message; its steps show in a card above the reply,
+// and the agent charges them at agent rates on the same credits. One agent session per chat, so follow-ups continue it.
+// The standalone chat page has no browser agent.
 let agentOn = false, agentSession = null;
 const arbitKey = () => /^(akc|trial)-/.test(getKey()) && !isTrial();
 function setAgent(on) {
-  agentOn = on; if (!EMBED) localStorage.setItem(LS.agent, on ? "1" : "0");
-  const b = $("agentBtn"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
-  $("agentOpts").hidden = !on;
-  if (on && getKey()) $("agentMore").href = "https://agent.arbitapi.com/#k=" + encodeURIComponent(getKey());
+  agentOn = on;
   input.placeholder = on ? "Message, or give it a web task" : "Message Arbit Chat";
 }
-$("stealthBox").checked = localStorage.getItem(LS.stealth) === "1";
-// a session keeps its browser: switching Stealth starts the next task in a new session
-$("stealthBox").onchange = () => { localStorage.setItem(LS.stealth, $("stealthBox").checked ? "1" : "0"); agentSession = null; };
-setAgent(localStorage.getItem(LS.agent) === "1" && /^(akc|trial)-/.test(getKey()));
-$("agentBtn").onclick = () => {
-  if (agentOn) { setAgent(false); return; }
-  if (!getKey()) { loginWindow(true); return; }
-  if (!arbitKey()) {
-    showModal("Browser agent", "The browser agent runs on Arbit credits, so it needs an Arbit key. Log in with one, or get one free on Arbit Agent.");
-    return;
-  }
-  showModal("Turn on the browser agent (beta)?", `Arbit Chat can then open a browser and do web tasks for you: look things up, check prices, read pages.<br><br>
-    <b>Agent steps bill at agent rates:</b> 1 credit per browser step (Standard browser), 4 with Stealth mode, on top of the usual 0.1 credit per message. A task stops at 25 steps, and you can stop it any time.<br><br>
-    It asks you first before it buys, books, sends or submits anything.<br><br><button class="btn opt" id="agentGo" type="button">Turn on</button>`);
-  $("agentGo").onclick = () => { setAgent(true); closeModal(); input.focus(); };
-};
+localStorage.removeItem(LS.agent);
 if (EMBED) {
   // Arbit Agent sends its browser choice (Standard or Stealth) and its current session; tasks run in that session
   window.addEventListener("message", (ev) => {
@@ -1554,10 +1537,9 @@ const TOUR = [
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
   ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, the speaker to have replies read aloud, and the headset for a hands-free conversation. Hold the mic, or Space on a keyboard, to talk: letting go sends, and it interrupts a reply."],
-  ["agentBtn", "6. Browser agent", "Turn this on and Arbit Chat can open a browser to do web tasks for you, like checking a price or reading a page, then tell you the answer. Agent steps bill at agent rates (1 credit per step) on the same credits; it asks before it buys or submits anything."],
-  ["voiceSel", "7. Pick a voice", "Choose the Arbit voice that reads replies aloud and its speed; Preview plays a sample. Voice runs on Arbit's own servers and needs an Arbit key; Browser voice fallback (off by default) lets your browser's speech take over when it can't."],
-  ["histList", "8. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
-  ["newChat", "9. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
+  ["voiceSel", "6. Pick a voice", "Choose the Arbit voice that reads replies aloud and its speed; Preview plays a sample. Voice runs on Arbit's own servers and needs an Arbit key; Browser voice fallback (off by default) lets your browser's speech take over when it can't."],
+  ["histList", "7. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
+  ["newChat", "8. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
 ];
 let tourAt = -1;
 const tourEl = (i) => { const e = $(TOUR[i][0]); return e && e.offsetParent !== null ? e : null; };
