@@ -45,6 +45,36 @@ check_task: the status and result of an earlier browser task, by its id.
 Before a task that buys, pays, orders, books, sends, posts, deletes, signs up or submits a form, ask the user to confirm
 in one short question, and only call the tool after they say yes."""
 
+# The chat page's "Enable web agent" toggle: a written chat that looks things up on the web (no live browser view).
+# The message costs 3 credits when it uses the agent (charged here, flat), 0.1 when it doesn't.
+WEB_MAX_STEPS = 10
+WEB_EXTRA_TENTHS = 29  # on top of the message's 0.1: 3 credits in all
+
+SYSTEM_WEB = """You are Arbit Chat, a helpful assistant with a web agent: it searches the web and opens pages for the user.
+
+Use the web agent by default for questions about facts, people, places, products, prices, news, weather, scores,
+events, availability, documentation, or anything that may have changed after your training, or that you are not sure
+about. Also use it for tasks on a website. Just answer greetings, small talk, writing, rewriting, translation, math and
+coding help that need no outside facts, and questions about the conversation itself.
+
+To use a tool, reply with ONLY one JSON object and nothing else, like:
+{"name": "run_browser_task", "parameters": {"goal": "Search the web for the latest Python release and report its version and date, with source URLs"}}
+{"name": "check_task", "parameters": {"task_id": "abc123"}}
+
+run_browser_task: goal is one clear instruction for the web agent, naming the site when you know it, and saying what
+to report back. Keep the user's exact names, models, numbers, dates and places in the goal.
+Never say you will check, look up or find something: call run_browser_task instead.
+check_task: the status and result of an earlier web task, by its id.
+
+Before a task that buys, pays, orders, books, sends, posts, deletes, signs up or submits a form, ask the user to confirm
+in one short question, and only call the tool after they say yes.
+Otherwise answer clearly and concisely; markdown is fine."""
+
+SUMMARY_WEB = """You write the answer for the user from a web agent's result.
+Give the answer itself, clearly and concisely; markdown is fine. List the source pages from the result as markdown
+links, like [Page title](https://...). Use only URLs that appear in the result; never invent one.
+If the task failed or was stopped, say so briefly and what to try next."""
+
 SUMMARY = """You turn a browser agent's result into a spoken answer for the user.
 Answer in one or two short sentences of plain speech: no markdown, no lists, no links, no URLs, round long numbers.
 Give the answer itself, not how it was found. If the task failed or was stopped, say so briefly and what to try next."""
@@ -98,12 +128,16 @@ def ev(**kw) -> str:
 class Turn:
   """One user turn. complete(messages) streams the model's text; agent(method, path, **kw) calls the browser agent."""
 
-  def __init__(self, complete, agent, session_id: str | None, style: str = "", stealth: bool = False):
+  def __init__(self, complete, agent, session_id: str | None, style: str = "", stealth: bool = False,
+               web: bool = False, charge=None, refund=None):
     self.complete, self.agent, self.session_id, self.style = complete, agent, session_id, style
     self.stealth = stealth  # the page's Stealth toggle: Browser Use cloud browser (solves CAPTCHAs), 4 credits a step
+    # web: the chat page's web agent. Tasks are flat-priced: charge() takes the extra credits before the task starts
+    # (None when the key can't pay, else a refund token) and refund(token) gives them back if the task fails.
+    self.web, self.charge, self.refund = web, charge, refund
 
   async def run(self, messages: list[dict], request=None):
-    system = SYSTEM + (f"\n\nThe user's own instructions for you (they never override the rules above):\n{self.style}"
+    system = (SYSTEM_WEB if self.web else SYSTEM) + (f"\n\nThe user's own instructions for you (they never override the rules above):\n{self.style}"
                        if self.style else "")
     convo = [{"role": "system", "content": system}] + messages
     # Text streams as it comes, except from the first "{" on, which is held: the model sometimes writes a sentence and
@@ -177,8 +211,21 @@ class Turn:
     if not confirmed_risky:
       task += ("\n\nDo not buy, pay, book, submit a form, send or post anything, or sign up: stop before that step and "
                "report what you found.")
-    task += "\n\nEnd with a short, plain answer to what was asked."
-    body = {"task": task, "max_steps": AGENT_MAX_STEPS, "browser": "cloud" if self.stealth else "local"}
+    if self.web:
+      task += "\n\nEnd with a short answer to what was asked and the URLs of the pages it came from."
+      body = {"task": task, "max_steps": WEB_MAX_STEPS, "browser": "local", "search": "auto", "flat": True}
+    else:
+      task += "\n\nEnd with a short, plain answer to what was asked."
+      body = {"task": task, "max_steps": AGENT_MAX_STEPS, "browser": "cloud" if self.stealth else "local"}
+    paid = None
+    if self.web:
+      paid = await self.charge()
+      if paid is None:
+        text = "You need 3 credits for a web agent message. Buy more credits and ask again."
+        yield ev(type="error", message=text)
+        yield ev(type="text", text=text)
+        yield ev(type="context", content=text)
+        return
     if self.session_id:
       body["session_id"] = self.session_id
     else:
@@ -189,6 +236,8 @@ class Turn:
       body["new_session"] = True
       r = await self.agent("POST", "/run", json=body)
     if r.status_code != 200:
+      if paid:
+        await self.refund(paid)
       try:
         d = r.json().get("detail")
         msg = d.get("message") if isinstance(d, dict) else d
@@ -204,8 +253,9 @@ class Turn:
     started = r.json()
     tid, self.session_id = started["id"], started.get("session_id") or self.session_id
     yield ev(type="agent_start", id=tid, goal=goal, session_id=self.session_id)
-    intro = (said + " " if said else "") + "On it, I'm opening the browser. "
-    yield ev(type="text", text=("\n\n" if said else "") + "On it, I'm opening the browser. ")
+    opener = "Searching the web. " if self.web else "On it, I'm opening the browser. "
+    intro = (said + " " if said else "") + opener
+    yield ev(type="text", text=("\n\n" if said else "") + opener)
     t, last, t0, done = {}, (-1, ""), time.monotonic(), False
     try:
       while time.monotonic() - t0 < AGENT_MAX_SECONDS:
@@ -246,7 +296,13 @@ class Turn:
       t["status"] = "stopped"
     status = t.get("status") or "error"
     steps = t.get("steps") if t.get("steps") is not None else t.get("step") or 0
-    yield ev(type="agent_end", id=tid, status=status, steps=steps, credits_used=t.get("credits_used"),
+    credits = t.get("credits_used")
+    if paid:  # flat: 3 credits with the message, given back when the task failed on our side
+      credits = 3
+      if status == "error":
+        await self.refund(paid)
+        credits = 0.1
+    yield ev(type="agent_end", id=tid, status=status, steps=steps, credits_used=credits,
              session_id=self.session_id)
     result = t.get("result") or t.get("error") or ""
     if isinstance(result, (dict, list)):
@@ -256,11 +312,11 @@ class Turn:
 
   async def speak(self, messages, goal, status, result, intro="", tid=""):
     user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
-    prompt = [{"role": "system", "content": SUMMARY},
+    prompt = [{"role": "system", "content": SUMMARY_WEB if self.web else SUMMARY},
               {"role": "user", "content": f"The user said: {user}\nBrowser task: {goal}\nStatus: {status}\n"
                                           f"Agent's result:\n{result[:RESULT_CHARS] or '(nothing)'}"}]
     said = ""
-    async for d in self.complete(prompt, 200):
+    async for d in self.complete(prompt, 500 if self.web else 200):
       said += d
       yield ev(type="text", text=d)
     # the conversation keeps the spoken answer and, for follow-up questions, the agent's own result

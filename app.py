@@ -275,6 +275,9 @@ async def chat(request: Request):
   kind = await key_kind(api_key)
   is_trial = kind == "chat_trial"
   use_agent = body.get("agent") is True
+  web = use_agent and body.get("web") is True  # the chat page's "Enable web agent" (flat 3 credits a task)
+  if web and not trial.AGENT_EXEMPT_SECRET:
+    return _error(503, "The web agent is not set up on this site yet.")
   if use_agent and kind != "agent":
     return _error(403, "The browser agent needs an Arbit key: it runs on your Arbit credits. Get one free at "
                        "agent.arbitapi.com.", "agent_key")
@@ -308,7 +311,7 @@ async def chat(request: Request):
     headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
   if use_agent:
     return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra,
-                       body.get("stealth") is True)
+                       body.get("stealth") is True and not web, web)
   payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
@@ -361,7 +364,7 @@ async def chat(request: Request):
 
 
 def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[dict], sid, refund_token, extra: dict,
-                stealth: bool = False):
+                stealth: bool = False, web: bool = False):
   """Browser agent on: the model may run an agent task with the user's key (agentchat.py). The reply is NDJSON events;
   the message costs its usual 0.1 credit and the agent charges its steps on the same balance."""
   style = messages.pop(0)["content"] if messages[0]["role"] == "system" else ""
@@ -390,9 +393,24 @@ def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[di
           yield delta
 
   async def agent(method, path, **kw):
+    if web and path == "/run":  # flat-priced task: the agent trusts it only with the shared secret
+      kw["headers"] = {"x-agent-secret": trial.AGENT_EXEMPT_SECRET}
     return await agent_client.request(method, AGENT_URL + path, **kw)
 
-  turn = agentchat.Turn(complete, agent, sid, style, stealth)
+  async def charge():
+    """The web agent's extra 2.9 credits (the message paid 0.1): a refund token, or None when the key can't pay."""
+    try:
+      r = await agent_call("POST", "/api/credits/charge", api_key, json={"n": agentchat.WEB_EXTRA_TENTHS})
+    except httpx.HTTPError:
+      return None
+    if r.status_code != 200:
+      return None
+    return r.json()["refund_token"]
+
+  async def refund(token):
+    await give_back(api_key, False, token)
+
+  turn = agentchat.Turn(complete, agent, sid, style, stealth, web, charge, refund)
 
   async def relay():
     try:

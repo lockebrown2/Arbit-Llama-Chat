@@ -83,6 +83,13 @@
   .coach button{margin-top:10px;width:auto;padding:5px 12px;font-size:13px}
   .agenttog .beta{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);border:1px solid #2f3a66;border-radius:6px;padding:1px 5px}
   .agenttog.on{color:var(--text);border-color:#2f3a66}
+  .agenttog:not(.on){margin-right:auto}
+  .agenttog.on{margin-right:auto}
+  .webnote{max-width:780px;margin:0 auto 8px;font-size:12.5px;color:var(--muted)}
+  .webnote[hidden]{display:none}
+  .webnote a{color:var(--acc);text-decoration:none}
+  .webnote a:hover{text-decoration:underline}
+  html.embed #webBtn,html.embed #webNote{display:none!important}
   .agenttog.on .sw{background:var(--acc)}
   .agenttog.on .sw::after{left:14px;background:#0b0d12}
   .agentcard{border:1px solid #2f3a66;background:#121a2e;border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px}
@@ -283,7 +290,8 @@
       </div>
     </div>
     <div class="composer">
-      <div class="composer-top"><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
+      <div class="composer-top"><button class="ghost agenttog" id="webBtn" type="button" aria-pressed="false" title="Let Arbit Chat search the web and read pages to answer"><span class="sw"></span>Enable web agent</button><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
+      <div class="webnote" id="webNote" hidden>Want your chat to do more, like book flights, manage your calendar or do anything else online? <a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Click here to use Arbit Agent with Chat mode enabled.</a></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
@@ -468,7 +476,7 @@ async function submit() {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json", "x-api-market-key": getKey()},
-      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, stealth: useAgent && $("stealthBox").checked, session_id: useAgent ? agentSession : undefined}),
+      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, web: useAgent && !EMBED, stealth: useAgent && EMBED && $("stealthBox").checked, session_id: useAgent ? agentSession : undefined}),
       signal: controller.signal
     });
     if (!res.ok) {
@@ -530,17 +538,38 @@ async function submit() {
   }
 }
 
-// Browser agent: only in Arbit Agent's Chat mode (?embed=agent), where this page is the panel under the agent's
-// browser view. The model can then run a browser-agent task for a message; its steps show in a card above the reply,
-// and the agent charges them at agent rates on the same credits. One agent session per chat, so follow-ups continue it.
-// The standalone chat page has no browser agent.
+// The agent, two ways. In Arbit Agent's Chat mode (?embed=agent) this page is the panel under the agent's browser
+// view: tasks show there and the agent charges its steps at agent rates. On the chat page, "Enable web agent" lets
+// the model search the web and read pages (Standard browser, at most 10 steps, no live view): 0.1 credit for a
+// message that doesn't use it, 3 for one that does. Either way its steps show in a card above the reply, and one
+// agent session per chat lets follow-ups continue it.
 let agentOn = false, agentSession = null;
 const arbitKey = () => /^(akc|trial)-/.test(getKey()) && !isTrial();
 function setAgent(on) {
   agentOn = on;
-  input.placeholder = on ? "Message, or give it a web task" : "Message Arbit Chat";
+  if (!EMBED) {
+    localStorage.setItem(LS.agent, on ? "1" : "0");
+    const b = $("webBtn"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    $("webNote").hidden = !on;
+    $("agentMore").href = "https://agent.arbitapi.com/" + (on && getKey() ? "#k=" + encodeURIComponent(getKey()) + "&chat=1" : "");
+  }
+  input.placeholder = !on ? "Message Arbit Chat" : EMBED ? "Message, or give it a web task" : "Ask anything; it can search the web";
 }
-localStorage.removeItem(LS.agent);
+if (!EMBED) {
+  setTimeout(() => setAgent(localStorage.getItem(LS.agent) === "1" && arbitKey()), 0);  // isTrial is defined further down
+  $("webBtn").onclick = () => {
+    if (agentOn) { setAgent(false); return; }
+    if (!getKey()) { loginWindow(true); return; }
+    if (!arbitKey()) {
+      showModal("Web agent", "The web agent runs on Arbit credits, so it needs an Arbit key. Log in with one, or buy credits on Arbit Agent.");
+      return;
+    }
+    showModal("Enable the web agent?", `Arbit Chat can then search the web and read pages to answer you, with links to its sources. It searches by default for questions about facts, news, prices and anything current.<br><br>
+      <b>Billing:</b> 0.1 credit for a message that doesn't use the web agent, 3 credits for one that does (up to 10 browser steps).<br><br>
+      It asks you first before it buys, books, sends or submits anything.<br><br><button class="btn opt" id="webGo" type="button">Enable</button>`);
+    $("webGo").onclick = () => { setAgent(true); closeModal(); input.focus(); };
+  };
+}
 if (EMBED) {
   // Arbit Agent sends its browser choice (Standard or Stealth) and its current session; tasks run in that session
   window.addEventListener("message", (ev) => {
@@ -574,7 +603,7 @@ if (EMBED) {
 function agentCard(row) {
   const el = document.createElement("div");
   el.className = "agentcard";
-  el.innerHTML = `<div class="ah"><b>Browser agent</b><span class="ph">Starting</span><button class="ghost small" type="button">Stop</button></div>
+  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small" type="button">Stop</button></div>
     <div class="goal"></div><div class="st"></div><img alt="Live view of the agent's browser" hidden>`;
   row.querySelector(".body").prepend(el);
   const ph = el.querySelector(".ph"), st = el.querySelector(".st"), img = el.querySelector("img"), stop = el.querySelector("button");
@@ -596,12 +625,12 @@ function agentCard(row) {
       if (e.type === "agent_start") {
         tid = e.id; ph.textContent = "Working";
         el.querySelector(".goal").textContent = e.goal;
-        timer = setInterval(frame, 1500); frame();
+        if (EMBED) { timer = setInterval(frame, 1500); frame(); }
       } else if (e.type === "agent_step") {
         ph.textContent = `Step ${e.step}`;
         st.textContent = [e.note, e.title || e.url].filter(Boolean).join(" · ");
       } else if (e.type === "agent_end") {
-        clearInterval(timer); timer = null; frame(); stop.remove();
+        clearInterval(timer); timer = null; if (EMBED) frame(); stop.remove();
         const credits = e.credits_used != null ? ` · ${e.credits_used} credit${e.credits_used === 1 ? "" : "s"}` : "";
         ph.textContent = `${{completed: "Done", stopped: "Stopped", error: "Failed"}[e.status] || e.status} · ${e.steps} step${e.steps === 1 ? "" : "s"}${credits}`;
         if (isCredits()) setTimeout(() => refreshTrial(true), 500);
@@ -1537,9 +1566,10 @@ const TOUR = [
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
   ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, the speaker to have replies read aloud, and the headset for a hands-free conversation. Hold the mic, or Space on a keyboard, to talk: letting go sends, and it interrupts a reply."],
-  ["voiceSel", "6. Pick a voice", "Choose the Arbit voice that reads replies aloud and its speed; Preview plays a sample. Voice runs on Arbit's own servers and needs an Arbit key; Browser voice fallback (off by default) lets your browser's speech take over when it can't."],
-  ["histList", "7. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
-  ["newChat", "8. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
+  ["webBtn", "6. Web agent", "Turn this on and Arbit Chat searches the web and reads pages to answer, with links to its sources. 0.1 credit a message, 3 when it uses the web agent."],
+  ["voiceSel", "7. Pick a voice", "Choose the Arbit voice that reads replies aloud and its speed; Preview plays a sample. Voice runs on Arbit's own servers and needs an Arbit key; Browser voice fallback (off by default) lets your browser's speech take over when it can't."],
+  ["histList", "8. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
+  ["newChat", "9. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
 ];
 let tourAt = -1;
 const tourEl = (i) => { const e = $(TOUR[i][0]); return e && e.offsetParent !== null ? e : null; };
