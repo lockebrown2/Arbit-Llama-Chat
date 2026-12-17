@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -269,12 +270,15 @@ async def chat(request: Request):
   messages = list(reversed(keep))
   while messages[0]["role"] != "user":  # a trimmed history starts on a user turn
     messages.pop(0)
+  during = body.get("during") if isinstance(body.get("during"), dict) else None
+  if during:  # a message sent while a browser task runs: Llama answers now, from what the task has shown so far
+    messages.insert(0, {"role": "system", "content": agentchat.during_prompt(during)})
   if system_prompt:
     messages.insert(0, {"role": "system", "content": system_prompt})
 
   kind = await key_kind(api_key)
   is_trial = kind == "chat_trial"
-  use_agent = body.get("agent") is True
+  use_agent = body.get("agent") is True and not during
   web = use_agent and body.get("web") is True  # the chat page's "Enable web agent" (flat 3 credits a task)
   if web and not trial.AGENT_EXEMPT_SECRET:
     return _error(503, "The web agent is not set up on this site yet.")
@@ -467,6 +471,23 @@ async def agent_frame(tid: str, request: Request):
   if r.status_code != 200:
     return Response(status_code=r.status_code)
   return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/agent/file/{tid}/{name:path}")
+async def agent_file(tid: str, name: str, request: Request):
+  """A file the agent made during a task, for the agent card's download buttons."""
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  if not key or not _tid_ok(tid) or not name or ".." in name.split("/"):
+    return _error(400, "Bad request.")
+  try:
+    r = await agent_call("GET", f"/api/tasks/{tid}/files/{quote(name)}", key)
+  except httpx.HTTPError:
+    return _error(502, "Could not reach the Arbit agent.")
+  if r.status_code != 200:
+    return _error(r.status_code, "That file is not available.")
+  fn = name.split("/")[-1]
+  return Response(r.content, media_type=r.headers.get("content-type", "application/octet-stream"),
+                  headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}", "Cache-Control": "no-store"})
 
 
 @app.post("/api/agent/stop/{tid}")

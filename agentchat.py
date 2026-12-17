@@ -10,7 +10,7 @@ The reply is NDJSON, one event per line:
   {"type": "text", "text": "..."}                          words to show and read aloud
   {"type": "agent_start", "id", "goal", "session_id"}      a browser task started
   {"type": "agent_step", "step", "note", "url", "title"}    it moved on
-  {"type": "agent_end", "id", "status", "steps", "credits_used", "session_id"}
+  {"type": "agent_end", "id", "status", "steps", "credits_used", "session_id", "links", "files"}
   {"type": "context", "content": "..."}                     what the page keeps in the conversation for this turn
   {"type": "error", "message": "..."}
 """
@@ -40,6 +40,9 @@ To use a tool, reply with ONLY one JSON object and nothing else, like:
 run_browser_task: goal is one clear instruction for the browser agent, naming the site when you know it, and saying what
 to report back. Keep the user's exact names, models, numbers, dates and places in the goal.
 Never say you will check, look up or find something: call run_browser_task instead.
+A follow-up about the page or site the browser is on (open it, click, read more, the next page, the comments) is a new
+run_browser_task: the browser keeps its page, so the goal can say "on the current page". Never say what a page shows
+unless it came from a browser task result in this conversation.
 check_task: the status and result of an earlier browser task, by its id.
 
 Before a task that buys, pays, orders, books, sends, posts, deletes, signs up or submits a form, ask the user to confirm
@@ -64,6 +67,9 @@ To use a tool, reply with ONLY one JSON object and nothing else, like:
 run_browser_task: goal is one clear instruction for the web agent, naming the site when you know it, and saying what
 to report back. Keep the user's exact names, models, numbers, dates and places in the goal.
 Never say you will check, look up or find something: call run_browser_task instead.
+A follow-up about the page or site the browser is on (open it, click, read more, the next page, the comments) is a new
+run_browser_task: the browser keeps its page, so the goal can say "on the current page". Never say what a page shows
+unless it came from a browser task result in this conversation.
 check_task: the status and result of an earlier web task, by its id.
 
 Before a task that buys, pays, orders, books, sends, posts, deletes, signs up or submits a form, ask the user to confirm
@@ -86,7 +92,9 @@ RISKY = re.compile(r"\b(buy|buying|purchas\w*|checkout|pay|paying|place (an |the
                    r"post (a|an|my|this|the)? ?(comment|reply|review|tweet|message|status|update)|publish\w*|delet\w*|"
                    r"cancel (my|the|a|this)\b|unsubscrib\w*|sign(ing)? ?up|subscrib\w*|register|registering|transfer\w*|"
                    r"donat\w*|apply for)\b", re.I)
-PROMISE = re.compile(r"\b(i'?ll|i will|let me|i'?m going to|i can)\s+(go\s+)?(check|look|find|search|see|get|pull|browse|open)", re.I)
+PROMISE = re.compile(r"\b(i'?ll|i will|let me|i'?m going to|i can)\s+(go\s+)?(check|look|find|search|see|get|pull|browse|open)"
+                     r"|(^|[.!?]\s+|\b(i'?m|i am)\s+(now\s+)?)(opening|checking|searching|navigating|heading over|going to the|clicking|"
+                     r"visiting|loading|pulling up|scrolling)\b", re.I)
 YES = re.compile(r"\b(yes|yeah|yep|yup|sure|confirm\w*|go ahead|do it|ok(ay)?|please do|correct|right|proceed)\b", re.I)
 
 
@@ -123,6 +131,22 @@ def confirmed(messages: list[dict]) -> bool:
 
 def ev(**kw) -> str:
   return json.dumps(kw) + "\n"
+
+
+def during_prompt(d: dict) -> str:
+  """System note for a message the user sends while a browser task is still running (Chat mode's Follow-up)."""
+  f = lambda k, n=300: re.sub(r"\s+", " ", str(d.get(k) or ""))[:n]
+  step, note, where = f("step", 6), f("note"), " ".join(x for x in (f("title", 120), f("url", 300)) if x)
+  return ("You are Arbit Chat, a voice-friendly assistant. A browser task you started is still running in the browser"
+          f" the user can watch.\nIts goal: {f('goal', 600)}\nNow at step {step or '1'}" + (f": {note}" if note else "")
+          + (f"\nThe page: {where}" if where else "") + "\n\n"
+          "The user wrote while it works. Answer now, briefly and in plain sentences (it may be read aloud). Only the"
+          " goal, step and page above are known about the task: never say what a page shows or what the task found.\n"
+          "You can't start another browser task until this one is done. If the user asks for something else on the web,"
+          " or to change what the task does, say you'll do it right after the current task, and end your reply with a"
+          " last line QUEUE: followed by that request in a few words.\nIf the user wants the task stopped, say you're"
+          " stopping it and end with a last line STOP.\nOtherwise just answer: questions about the task's progress,"
+          " general questions, or small talk.")
 
 
 class Turn:
@@ -315,11 +339,14 @@ class Turn:
       if status == "error":
         await self.refund(paid)
         credits = 0.1
-    yield ev(type="agent_end", id=tid, status=status, steps=steps, credits_used=credits,
-             session_id=self.session_id)
     result = t.get("result") or t.get("error") or ""
     if isinstance(result, (dict, list)):
       result = json.dumps(result)
+    # the spoken summary has no URLs, so the card lists the result's links and the files the agent made
+    links = list(dict.fromkeys(u.rstrip(".,;:)]}'\"") for u in re.findall(r"https?://[^\s<>\"')\]]+", str(result))))[:8]
+    files = [{"name": f.get("name"), "size": f.get("size")} for f in (t.get("outputs") or []) if f.get("name")][:20]
+    yield ev(type="agent_end", id=tid, status=status, steps=steps, credits_used=credits,
+             session_id=self.session_id, links=links, files=files)
     async for e in self.speak(messages, goal, status, str(result), intro, tid):
       yield e
 
