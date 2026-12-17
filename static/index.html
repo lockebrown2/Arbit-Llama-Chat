@@ -5,6 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbit Chat</title>
 <meta name="description" content="Chat with Llama 3.1 8B on the Arbit API.">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#0a0b10">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Arbit">
+<meta property="og:title" content="Arbit Chat">
+<meta property="og:description" content="Talk to Llama 3.1 8B by typing or hands-free voice. Turn on the web agent and it searches and reads pages to answer. Free credits to start.">
+<meta property="og:url" content="https://chat.arbitapi.com/">
+<meta property="og:image" content="https://arbitapi.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Arbit: a browser agent for everyone">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Arbit Chat">
+<meta name="twitter:description" content="Talk to Llama 3.1 8B by typing or hands-free voice. Turn on the web agent and it searches and reads pages to answer. Free credits to start.">
+<meta name="twitter:image" content="https://arbitapi.com/og.png">
 <style>
   :root{--bg:#0f1115;--panel:#171a21;--panel2:#151924;--line:#262b36;--text:#e6e8ee;--muted:#8b93a7;--acc:#7c9cff;--acc2:#5eead4;--bad:#f87171}
   *{box-sizing:border-box}
@@ -219,7 +236,6 @@
   .plan{display:flex;align-items:center;gap:10px;border:1px solid #2c3a66;border-radius:10px;padding:10px 12px;text-align:left}
   .plan.best{border-color:var(--acc)}
   .plan .pi{flex:1;min-width:0}.plan b{display:block;font-size:14px;font-weight:500}.plan small{color:var(--muted);font-size:12px;display:block}
-  .plan .tag{font-size:11px;color:var(--acc);margin-left:6px;font-weight:600}
   .plan button{white-space:nowrap}
   .modal .sub{color:var(--muted);font-size:12px;margin:-2px 0 12px;text-align:center}
   .modal .msg{color:var(--bad);font-size:13px;margin:-4px 0 12px}
@@ -309,7 +325,7 @@
         <div class="pills" id="pills"></div>
         <div class="trialrow" id="trialRow" hidden>
           <button class="ghost trialbtn" id="trialBtn" type="button">Free trial</button>
-          <div class="sub" id="trialSub">Free credits for chat and Arbit Agent. No sign-up, no credit card needed.</div>
+          <div class="sub" id="trialSub">Free credits for chat and Arbit Agent. No credit card needed.</div>
         </div>
       </div>
     </div>
@@ -318,7 +334,7 @@
       <div class="webnote" id="webNote" hidden>Want your chat to do more, like book flights, manage your calendar or do anything else online? <a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Click here to use Arbit Agent with Chat mode enabled.</a></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <div class="queued" id="queued" hidden><span></span><button type="button" class="ghost small" id="queuedX" title="Cancel the follow-up">&times;</button></div>
-      <div class="formrow"><div class="sessbox" id="sessBox" hidden><div class="stxt" id="sessTxt"></div><div class="sbtn"><button class="ghost small" id="sessFresh" type="button" title="Your next task starts a new session instead of continuing this one">Start fresh</button><button class="ghost small" id="sessEnd" type="button" title="Close this session's browser">End session</button></div></div>
+      <div class="formrow"><div class="sessbox" id="sessBox" hidden><div class="stxt" id="sessTxt"></div><div class="sbtn"><button class="ghost small" id="sessFresh" type="button" title="Stops this session's running tasks; your next task starts a new session. This one stays in History.">Start fresh</button><button class="ghost small" id="sessEnd" type="button" title="Close this session's browser">End session</button></div></div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
         <button class="iconbtn" id="micBtn" type="button" title="Speak your message" aria-label="Speak your message" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
@@ -548,7 +564,7 @@ async function submit() {
       else if (e.type === "context") ctx = (ctx ? ctx + "\n\n" : "") + e.content;
       else if (e.type === "error") throw new Error(e.message);
       else if (e.type.startsWith("agent_")) {
-        card = card || agentCard(row); card.update(e); if (e.session_id) agentSession = e.session_id; toParent(e);
+        card = card || agentCard(row); card.update(e); if (e.session_id && !dropped.has(e.session_id)) agentSession = e.session_id; toParent(e);
         // what Llama knows about the running task when the user writes meanwhile (sideTurn)
         agentNow = e.type === "agent_end" ? null : {...(agentNow || {}), ...(e.goal ? {goal: e.goal} : {}),
           ...(e.type === "agent_step" ? {step: e.step, note: e.note, url: e.url, title: e.title} : {}), stop: () => card.stop()};
@@ -601,6 +617,7 @@ async function submit() {
 // message that doesn't use it, 3 for one that does. Either way its steps show in a card above the reply, and one
 // agent session per chat lets follow-ups continue it.
 let agentOn = false, agentSession = null;
+const dropped = new Set();  // sessions left by Start fresh in Arbit Agent: a late event from their stopped task doesn't bring them back
 const embedCfg = {};  // Chat mode: Arbit Agent's task settings (max_steps, search, keep)
 const upFiles = [];   // Chat mode: files from Upload, sent with the next message
 function upNames(err = "") {
@@ -644,6 +661,7 @@ if (EMBED) {
   window.addEventListener("message", (ev) => {
     if (!PARENT || ev.origin !== PARENT || ev.source !== window.parent || !ev.data || ev.data.source !== "arbit-agent") return;
     if ("stealth" in ev.data) $("stealthBox").checked = !!ev.data.stealth;
+    if (Array.isArray(ev.data.dropped)) ev.data.dropped.forEach(x => dropped.add(x));
     if ("session_id" in ev.data) agentSession = ev.data.session_id || null;
     for (const k of ["max_steps", "search", "keep"]) if (k in ev.data) embedCfg[k] = ev.data[k];
     if (ev.data.voice) setVoiceFromParent(ev.data.voice);
@@ -655,7 +673,7 @@ if (EMBED) {
   });
   // the session box left of the message box mirrors Arbit Agent's (Quick Guide is in Arbit Agent's side panel);
   // its buttons act there. Upload (under it) attaches files to the next message
-  $("sessFresh").onclick = () => toParent({type: "sess_fresh"});
+  $("sessFresh").onclick = () => { if (agentSession) dropped.add(agentSession); agentSession = null; toParent({type: "sess_fresh"}); };
   $("sessEnd").onclick = () => toParent({type: "sess_end"});
   $("upRow").hidden = false;
   $("upFiles").onchange = async () => {
@@ -1590,7 +1608,7 @@ const isTrial = () => getKey().startsWith("trial-") && !isCredits();
 let trialLeft = null;
 const trialOn = () => !!(cfg.trial && cfg.trial.enabled);
 const trialLabel = () => `Get ${fmt(cfg.trial.credits || 100)} free credits`;
-const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per message, so ${fmt((cfg.trial.credits || 100) * 10)} messages), also on Arbit Agent. No sign-up, no credit card needed.`;
+const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per message, so ${fmt((cfg.trial.credits || 100) * 10)} messages), also on Arbit Agent. No credit card needed.`;
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
   if (agentOn && !/^(akc|trial)-/.test(k)) setAgent(false);
@@ -1653,13 +1671,11 @@ async function buyWindow(why = "") {
   try { plansCache = plansCache || await (await fetch("/api/billing/plans")).json(); } catch { plansCache = null; }
   const b = plansCache || {}, ps = b.plans || [], per = b.credits_per_step || {local: 1, cloud: 4};
   if (!b.enabled || !ps.length) { showModal("Buy credits", "Buying credits is not available yet. Check back soon."); return; }
-  const base = ps[0].price_usd / ps[0].credits;
   // how keys and credits fit together, first thing in the window
   const intro = `<div class="intro">You log in with an API key, and it stays logged in on this browser until you log out. Credits belong to that key. ` +
     (isCredits() ? `These credits go to your key <b>…${esc(getKey().slice(-4))}</b>.` : `Not logged in? You'll get a key with your purchase.`) + `</div>`;
   showModal("Buy credits", intro + (why ? `<p>${esc(why)}</p>` : "") + `<div class="plans">` + ps.map((p, i) => {
-      const bonus = Math.round((p.credits / p.price_usd) * base * 100 - 100);
-      return `<div class="plan${i === 1 ? " best" : ""}"><div class="pi"><b>${esc(p.name)}${bonus > 0 ? `<span class="tag">+${bonus}% bonus</span>` : ""}</b>` +
+      return `<div class="plan${i === 1 ? " best" : ""}"><div class="pi"><b>${esc(p.name)}</b>` +
         `<small>${fmt(p.credits)} credits · ${fmt(p.credits * 10)} chat messages</small>` +
         `<small>or ~${fmt(Math.floor(p.credits / per.local))} Standard / ~${fmt(Math.floor(p.credits / per.cloud))} Stealth agent steps</small>` +
         (p.overage_usd_per_credit ? `<small>Overage $${p.overage_usd_per_credit}/credit when you run out (card saved)</small>` : "") + `</div>` +
