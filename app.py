@@ -270,12 +270,15 @@ async def chat(request: Request):
   messages = list(reversed(keep))
   while messages[0]["role"] != "user":  # a trimmed history starts on a user turn
     messages.pop(0)
+  during = body.get("during") if isinstance(body.get("during"), dict) else None
+  if during:  # a message sent while a browser task runs: Llama answers now, from what the task has shown so far
+    messages.insert(0, {"role": "system", "content": agentchat.during_prompt(during)})
   if system_prompt:
     messages.insert(0, {"role": "system", "content": system_prompt})
 
   kind = await key_kind(api_key)
   is_trial = kind == "chat_trial"
-  use_agent = body.get("agent") is True
+  use_agent = body.get("agent") is True and not during
   web = use_agent and body.get("web") is True  # the chat page's "Enable web agent" (flat 3 credits a task)
   if web and not trial.AGENT_EXEMPT_SECRET:
     return _error(503, "The web agent is not set up on this site yet.")

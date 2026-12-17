@@ -133,6 +133,22 @@ def ev(**kw) -> str:
   return json.dumps(kw) + "\n"
 
 
+def during_prompt(d: dict) -> str:
+  """System note for a message the user sends while a browser task is still running (Chat mode's Follow-up)."""
+  f = lambda k, n=300: re.sub(r"\s+", " ", str(d.get(k) or ""))[:n]
+  step, note, where = f("step", 6), f("note"), " ".join(x for x in (f("title", 120), f("url", 300)) if x)
+  return ("You are Arbit Chat, a voice-friendly assistant. A browser task you started is still running in the browser"
+          f" the user can watch.\nIts goal: {f('goal', 600)}\nNow at step {step or '1'}" + (f": {note}" if note else "")
+          + (f"\nThe page: {where}" if where else "") + "\n\n"
+          "The user wrote while it works. Answer now, briefly and in plain sentences (it may be read aloud). Only the"
+          " goal, step and page above are known about the task: never say what a page shows or what the task found.\n"
+          "You can't start another browser task until this one is done. If the user asks for something else on the web,"
+          " or to change what the task does, say you'll do it right after the current task, and end your reply with a"
+          " last line QUEUE: followed by that request in a few words.\nIf the user wants the task stopped, say you're"
+          " stopping it and end with a last line STOP.\nOtherwise just answer: questions about the task's progress,"
+          " general questions, or small talk.")
+
+
 class Turn:
   """One user turn. complete(messages) streams the model's text; agent(method, path, **kw) calls the browser agent."""
 

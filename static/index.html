@@ -487,7 +487,7 @@ send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); co
 
 async function submit() {
   let text = input.value.trim();
-  if (text && controller && agentBusy) { queueFollowup(); return; }  // Enter while the agent works queues it
+  if (text && controller && agentBusy) { sideTurn(); return; }  // Enter while the agent works: Llama answers now
   if (!text || controller) return;
   if (text.length > maxInput()) { showCount(); input.focus(); return; }  // e.g. long dictation
   if (!getKey()) { loginWindow(true); return; }
@@ -497,7 +497,8 @@ async function submit() {
   input.value = ""; autosize();
   const files = upFiles.splice(0); if (files.length) { text += `\n\n(Attached: ${files.map(f => f.name).join(", ")})`; upNames(); }
   addMessage("user", text);
-  history.push({role: "user", content: text});
+  const asked = {role: "user", content: text};
+  history.push(asked);
   const {row, bubble} = addMessage("assistant", "");
   bubble.classList.add("cursor");
   toBottom();
@@ -537,7 +538,12 @@ async function submit() {
       if (e.type === "text") reply += e.text;
       else if (e.type === "context") ctx = (ctx ? ctx + "\n\n" : "") + e.content;
       else if (e.type === "error") throw new Error(e.message);
-      else if (e.type.startsWith("agent_")) { card = card || agentCard(row); card.update(e); if (e.session_id) agentSession = e.session_id; toParent(e); }
+      else if (e.type.startsWith("agent_")) {
+        card = card || agentCard(row); card.update(e); if (e.session_id) agentSession = e.session_id; toParent(e);
+        // what Llama knows about the running task when the user writes meanwhile (sideTurn)
+        agentNow = e.type === "agent_end" ? null : {...(agentNow || {}), ...(e.goal ? {goal: e.goal} : {}),
+          ...(e.type === "agent_step" ? {step: e.step, note: e.note, url: e.url, title: e.title} : {}), stop: () => card.stop()};
+      }
     };
     for (;;) {
       const {done, value} = await reader.read();
@@ -564,7 +570,9 @@ async function submit() {
     bubble.classList.remove("cursor");
     if (card) card.done(controller.signal.aborted);
     if (reply) {
-      history.push({role: "assistant", content: ctx || reply}); bubble.innerHTML = md(reply); addTools(row, () => reply);
+      // after its own question, even when messages were sent while the agent worked
+      const at = history.indexOf(asked);
+      history.splice(at >= 0 ? at + 1 : history.length, 0, {role: "assistant", content: ctx || reply}); bubble.innerHTML = md(reply); addTools(row, () => reply);
       if (reading) { if (controller.signal.aborted) reading.cancel(); else reading.end(reply); }
     }
     else { if (reading) reading.cancel(); if (!bubble.classList.contains("err")) row.remove(); }
@@ -572,7 +580,7 @@ async function submit() {
     controller = null;
     setBusy(false);
     input.focus();
-    agentBusy = false;
+    agentBusy = false; agentNow = null;
     if (queued) { input.value = queued + (input.value.trim() ? "\n" + input.value.trim() : ""); queued = ""; showQueued(); setTimeout(submit, 300); }
     if (reply && isTrial() && trialLeft === 0) setTimeout(usedUpWindow, 1200);
   }
@@ -676,11 +684,11 @@ if (EMBED) {
 function agentCard(row) {
   const el = document.createElement("div");
   el.className = "agentcard";
-  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small fu" type="button" title="Send Llama a follow-up when this task is done, without stopping it">Follow-up</button><button class="ghost small stopb" type="button">Stop</button></div>
+  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small fu" type="button" title="Talk with Llama while the task runs, without stopping it">Follow-up</button><button class="ghost small stopb" type="button">Stop</button></div>
     <div class="goal"></div><div class="st"></div><img alt="Live view of the agent's browser" hidden><div class="out" hidden></div>`;
   row.querySelector(".body").prepend(el);
   const ph = el.querySelector(".ph"), st = el.querySelector(".st"), img = el.querySelector("img"), stop = el.querySelector(".stopb"), fu = el.querySelector(".fu");
-  fu.onclick = () => queueFollowup();
+  fu.onclick = () => sideTurn();
   agentBusy = true;
   let tid = null, timer = null, frameN = -1, url = null;
   const frame = async () => {
@@ -696,6 +704,7 @@ function agentCard(row) {
   };
   stop.onclick = () => { if (tid) { stop.disabled = true; stop.textContent = "Stopping"; fetch(`/api/agent/stop/${tid}`, {method: "POST", headers: {"x-api-market-key": getKey()}}); } };
   const c = {
+    stop() { if (stop.isConnected && !stop.disabled) stop.click(); },
     update(e) {
       if (e.type === "agent_start") {
         tid = e.id; ph.textContent = "Working";
@@ -744,9 +753,62 @@ async function downloadFile(tid, name, btn) {
   btn.disabled = false;
 }
 
-// Follow-up while the agent works: the message waits (shown above the box, × cancels) and is sent when the task's
-// reply is done, so it continues in the same browser instead of stopping the task
-let agentBusy = false, queued = "";
+// Follow-up while the agent works: Llama answers right away (sideTurn), knowing the task's goal and latest step. A
+// request for more web work waits (shown above the box, × cancels) and is sent when the task's reply is done, so it
+// continues in the same browser instead of stopping the task; "stop" stops it.
+let agentBusy = false, queued = "", agentNow = null, sideBusy = false;
+async function sideTurn() {
+  const text = input.value.trim();
+  if (!text) { input.focus(); input.placeholder = "Type your follow-up, then press Follow-up or Enter"; return; }
+  if (sideBusy || !agentNow) { queueFollowup(); return; }
+  if (text.length > maxInput()) { showCount(); input.focus(); return; }
+  input.value = ""; autosize();
+  addMessage("user", text);
+  history.push({role: "user", content: text});
+  const {row, bubble} = addMessage("assistant", "");
+  bubble.classList.add("cursor"); toBottom();
+  sideBusy = true;
+  const task = agentNow, act = /^\s*(QUEUE:.*|STOP)\s*$/i;
+  const shown = (r) => r.split("\n").filter(l => !act.test(l)).join("\n").trim();
+  const reading = (voice.auto || voice.handsFree) ? voice.stream(row.querySelector(".listen")) : null;
+  let reply = "";
+  try {
+    const res = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json", "x-api-market-key": getKey()},
+      body: JSON.stringify({system: system.value, messages: history,
+        during: {goal: task.goal, step: task.step, note: task.note, url: task.url, title: task.title}})});
+    if (!res.ok) { let msg = `Request failed (${res.status}).`; try { msg = (await res.json()).error || msg; } catch {} throw new Error(msg); }
+    if (res.headers.get("X-Credits-Left") !== null) { acct = {...(acct || {kind: "credits"}), credits_left: +res.headers.get("X-Credits-Left")}; loginState(); }
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      const stick = nearBottom();
+      reply += dec.decode(value, {stream: true});
+      bubble.innerHTML = md(shown(reply)); if (stick) toBottom();
+      if (reading) reading.push(shown(reply));
+    }
+    if (!shown(reply)) throw new Error("The model returned an empty response.");
+  } catch (err) {
+    bubble.classList.add("err"); bubble.textContent = err.message;
+    if (reading) reading.cancel();
+    if (isCredits()) setTimeout(() => refreshTrial(true), 1500);
+  } finally {
+    bubble.classList.remove("cursor"); sideBusy = false;
+    const said = shown(reply);
+    if (said) {
+      history.push({role: "assistant", content: said}); bubble.innerHTML = md(said); addTools(row, () => said);
+      if (reading) reading.end(said);
+      const q = reply.match(/^\s*QUEUE:\s*(.+)$/im);
+      if (/^\s*STOP\s*$/im.test(reply)) task.stop();
+      else if (q) {
+        // the user's own words go with the next task (the model's short version is only a fallback)
+        if (agentBusy || controller) { queued = queued ? queued + "\n" + text : text; showQueued(); }
+        else { input.value = text; submit(); }
+      }
+    } else if (!bubble.classList.contains("err")) row.remove();
+    saveSession();
+  }
+}
 function queueFollowup() {
   const t = input.value.trim();
   if (!t) { input.focus(); input.placeholder = "Type your follow-up, then press Follow-up or Enter"; return; }
