@@ -271,7 +271,7 @@
   <aside id="aside">
     <button class="btn loginbtn" id="loginBtn" type="button">Login</button>
     <div class="credinfo" id="credinfo" hidden></div>
-    <button class="ghost small" id="toggleSettings" type="button">Settings</button>
+    <button class="ghost small" id="toggleSettings" type="button">Settings + session history</button>
     <div class="field collapsible">
       <label for="role">Role preset</label>
       <select id="role"></select>
@@ -366,14 +366,22 @@ let controller = null;
 // Settings
 for (const name of Object.keys(PRESETS)) role.add(new Option(name, name));
 const getKey = () => (localStorage.getItem(LS.key) || "").trim();
+const saveKey = k => { localStorage.setItem(LS.key, k); localStorage.setItem(LS.key + "_at", Date.now()); };
+// Log out everywhere: logging out on any arbitapi.com site leaves the arbit_out cookie (the time, never the key);
+// each site drops its key when that time is newer than when it logged in. Same code on the homepage and the agent.
+const outAt = () => +((document.cookie.match(/(?:^|; )arbit_out=(\d+)/) || [])[1] || 0);
+const markOut = () => { document.cookie = "arbit_out=" + Date.now() + "; path=/; max-age=31536000; samesite=lax" +
+  (location.protocol === "https:" ? "; secure" : "") + (/(^|\.)arbitapi\.com$/.test(location.hostname) ? "; domain=arbitapi.com" : ""); };
+const loggedOutElsewhere = () => !!getKey() && outAt() > +(localStorage.getItem(LS.key + "_at") || 0);
 // Arbit Agent hands over the same key in the link (#k=...): log in with it. The fragment never reaches a server.
 const SHARED_KEY = /^(trial|akc)-[A-Za-z0-9_-]{8,}$/;
 (() => {
   const k = decodeURIComponent((location.hash.match(/^#k=([^&]+)/) || [])[1] || "");
   if (!k) return;
-  if (SHARED_KEY.test(k)) localStorage.setItem(LS.key, k);
+  if (SHARED_KEY.test(k)) saveKey(k);
   window.history.replaceState(null, "", location.pathname + location.search);
 })();
+if (loggedOutElsewhere()) localStorage.removeItem(LS.key);
 // Arbit Agent's Chat mode loads this page in a frame (?embed=agent) under its browser view: Llama runs the
 // conversation and calls the browser agent, and Arbit Agent shows the agent's browser. They talk by postMessage.
 const EMBED = new URLSearchParams(location.search).get("embed") === "agent";
@@ -1633,7 +1641,11 @@ async function refreshTrial(quiet = false) {
 }
 // the balance, live: Arbit Agent spends from the same one, and a failed message is given back
 setInterval(() => { if (!document.hidden) refreshTrial(true); }, 20000);
-addEventListener("focus", () => refreshTrial(true));
+addEventListener("focus", () => { outCheck(); refreshTrial(true); });
+function logOut() { localStorage.removeItem(LS.key); acct = null; trialLeft = null; loginState(); $("newChat").click(); syncHistory(); }
+// logged out on another Arbit page or tab: log out here too
+const outCheck = () => { if (loggedOutElsewhere()) logOut(); };
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && outCheck());
 // Buy credits: a pack for the Arbit key you are logged in with, or a new key that this page keeps while you pay.
 let plansCache = null;
 async function buyWindow(why = "") {
@@ -1662,7 +1674,7 @@ async function buyWindow(why = "") {
         body: JSON.stringify({plan: btn.dataset.plan})});
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.url) throw new Error(j.error || "Could not open the checkout.");
-      if (j.key) localStorage.setItem(LS.key, j.key);  // the new key, credited once the payment lands
+      if (j.key) saveKey(j.key);  // the new key, credited once the payment lands
       location.href = j.url;
     } catch (e) { $("modal-msg").textContent = e.message; btn.disabled = false; btn.textContent = "Retry"; }
   });
@@ -1688,7 +1700,7 @@ async function startTrial(btn, thenSend = false) {
   const j = r ? await r.json().catch(() => ({})) : {};
   if (j.detail) { j.code = j.detail.code; j.error = j.detail.message || j.detail; }
   if (r && r.ok && j.key) {
-    localStorage.setItem(LS.key, j.key); trialLeft = null; acct = {kind: "trial", credits_left: j.credits}; loginState(); closeModal();
+    saveKey(j.key); trialLeft = null; acct = {kind: "trial", credits_left: j.credits}; loginState(); closeModal();
     if (thenSend && input.value.trim()) submit(); else input.focus();
     return;
   }
@@ -1753,11 +1765,11 @@ function loginWindow(thenSend = false, error = "") {
   $("keygo").onclick = () => {
     const v = $("keyin").value.trim();
     if (!v) { $("keyin").focus(); return; }
-    localStorage.setItem(LS.key, v); trialLeft = null; acct = null; loginState(); closeModal(); refreshTrial();
+    saveKey(v); trialLeft = null; acct = null; loginState(); closeModal(); refreshTrial();
     if (thenSend && input.value.trim()) submit(); else input.focus();
   };
   $("keyin").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("keygo").click(); } };
-  if ($("keyout")) $("keyout").onclick = () => { localStorage.removeItem(LS.key); acct = null; trialLeft = null; loginState(); closeModal(); $("newChat").click(); syncHistory(); };
+  if ($("keyout")) $("keyout").onclick = () => { markOut(); logOut(); closeModal(); };
 }
 $("loginBtn").addEventListener("click", () => loginWindow());
 $("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
