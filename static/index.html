@@ -603,7 +603,8 @@ function upNames(err = "") {
   });
   if (err) { const e = document.createElement("span"); e.className = "uperr"; e.textContent = err; box.append(e); }
 }
-const arbitKey = () => /^(akc|trial)-/.test(getKey()) && !isTrial();
+// in Chat mode the agent page hands over its own keys, free trial keys included (they pay from the same credits)
+const arbitKey = () => /^(akc|trial)-/.test(getKey()) && (EMBED || !isTrial());
 function setAgent(on) {
   agentOn = on;
   if (!EMBED) {
