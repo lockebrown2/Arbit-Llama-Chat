@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -467,6 +468,23 @@ async def agent_frame(tid: str, request: Request):
   if r.status_code != 200:
     return Response(status_code=r.status_code)
   return Response(r.content, media_type=r.headers.get("content-type", "image/jpeg"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/agent/file/{tid}/{name:path}")
+async def agent_file(tid: str, name: str, request: Request):
+  """A file the agent made during a task, for the agent card's download buttons."""
+  key = (request.headers.get("x-api-market-key") or "").strip()
+  if not key or not _tid_ok(tid) or not name or ".." in name.split("/"):
+    return _error(400, "Bad request.")
+  try:
+    r = await agent_call("GET", f"/api/tasks/{tid}/files/{quote(name)}", key)
+  except httpx.HTTPError:
+    return _error(502, "Could not reach the Arbit agent.")
+  if r.status_code != 200:
+    return _error(r.status_code, "That file is not available.")
+  fn = name.split("/")[-1]
+  return Response(r.content, media_type=r.headers.get("content-type", "application/octet-stream"),
+                  headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}", "Cache-Control": "no-store"})
 
 
 @app.post("/api/agent/stop/{tid}")

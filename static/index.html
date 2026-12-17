@@ -149,10 +149,24 @@
   .composer form:focus-within{border-color:var(--acc)}
   .formrow{max-width:780px;margin:0 auto;display:flex;gap:8px;align-items:stretch}
   .formrow form{flex:1;min-width:0}
-  #guideBtn{flex:none;width:auto;padding:0 12px;font-size:13px;color:var(--acc);border-color:#2f3a66;white-space:nowrap}
+  .sessbox{flex:none;width:200px;display:flex;flex-direction:column;justify-content:center;gap:5px;padding:6px 10px;border:1px solid #2f3a66;background:#121a2e;border-radius:12px;font-size:12px;color:var(--text)}
+  .sessbox[hidden]{display:none}
+  .sessbox .stxt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sessbox .sbtn{display:flex;gap:6px}
+  .sessbox .sbtn button{width:auto;padding:3px 8px;font-size:11.5px}
+  .queued{max-width:780px;margin:0 auto 8px;display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--acc);background:#121a2e;border:1px dashed #2f3a66;border-radius:8px;padding:6px 10px}
+  .queued[hidden]{display:none}
+  .queued span{flex:1;min-width:0;white-space:pre-wrap}
+  .queued button{width:auto;padding:0 8px}
+  .agentcard .ah .fu{margin-left:auto}
+  .agentcard .ah .fu + .stopb{margin-left:0}
+  .agentcard .out{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .agentcard .out[hidden]{display:none}
+  .agentcard .out a{color:var(--acc);word-break:break-all;flex-basis:100%}
+  .agentcard .out .dl{width:auto}
   .uprow{max-width:780px;margin:8px auto 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
   .uprow[hidden]{display:none}
-  @media (max-width:600px){.formrow{flex-wrap:wrap}.formrow form{flex-basis:100%}#guideBtn{order:2;padding:6px 12px}}
+  @media (max-width:600px){.formrow{flex-wrap:wrap}.formrow form{flex-basis:100%}.sessbox{order:2;width:100%;flex-direction:row;align-items:center}.sessbox .stxt{flex:1}}
   .uprow label{cursor:pointer;width:auto}
   .uprow .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:2px 4px 2px 8px;color:var(--text)}
   .uprow .chip button{background:none;border:0;color:var(--muted);padding:0 4px;font-size:14px;line-height:1}
@@ -303,7 +317,8 @@
       <div class="composer-top"><button class="ghost agenttog" id="webBtn" type="button" aria-pressed="false" title="Let Arbit Chat search the web and read pages to answer"><span class="sw"></span>Enable web agent</button><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="webnote" id="webNote" hidden>Want your chat to do more, like book flights, manage your calendar or do anything else online? <a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Click here to use Arbit Agent with Chat mode enabled.</a></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
-      <div class="formrow"><button class="ghost" id="guideBtn" type="button" title="A short tour of Arbit Agent's Chat mode" hidden>Quick Guide</button>
+      <div class="queued" id="queued" hidden><span></span><button type="button" class="ghost small" id="queuedX" title="Cancel the follow-up">&times;</button></div>
+      <div class="formrow"><div class="sessbox" id="sessBox" hidden><div class="stxt" id="sessTxt"></div><div class="sbtn"><button class="ghost small" id="sessFresh" type="button" title="Your next task starts a new session instead of continuing this one">Start fresh</button><button class="ghost small" id="sessEnd" type="button" title="Close this session's browser">End session</button></div></div>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
         <button class="iconbtn" id="micBtn" type="button" title="Speak your message" aria-label="Speak your message" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
@@ -399,11 +414,18 @@ for (const ex of EXAMPLES) {
 // Minimal, safe Markdown: escape first, then format.
 function esc(s) { return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function inline(s) {
+  // links are set aside first (as \u0000N\u0000) so the bold/italic rules don't touch their URLs
+  const links = [], keep = (h) => "\u0000" + (links.push(h) - 1) + "\u0000";
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, t, u) => keep(`<a href="${u}" target="_blank" rel="noopener">${t}</a>`))
+    .replace(/\bhttps?:\/\/[^\s<>"']+/g, (u) => {  // a bare URL, without the punctuation that ends its sentence
+      const tail = (u.match(/[.,;:!?)\]]+$/) || [""])[0], url = u.slice(0, u.length - tail.length);
+      return keep(`<a href="${url}" target="_blank" rel="noopener">${url}</a>`) + tail;
+    });
   return s
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    .replace(/\u0000(\d+)\u0000/g, (m, i) => links[+i]);
 }
 function md(src) {
   const parts = src.split(/```/);
@@ -465,6 +487,7 @@ send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); co
 
 async function submit() {
   let text = input.value.trim();
+  if (text && controller && agentBusy) { queueFollowup(); return; }  // Enter while the agent works queues it
   if (!text || controller) return;
   if (text.length > maxInput()) { showCount(); input.focus(); return; }  // e.g. long dictation
   if (!getKey()) { loginWindow(true); return; }
@@ -549,6 +572,8 @@ async function submit() {
     controller = null;
     setBusy(false);
     input.focus();
+    agentBusy = false;
+    if (queued) { input.value = queued + (input.value.trim() ? "\n" + input.value.trim() : ""); queued = ""; showQueued(); setTimeout(submit, 300); }
     if (reply && isTrial() && trialLeft === 0) setTimeout(usedUpWindow, 1200);
   }
 }
@@ -603,9 +628,16 @@ if (EMBED) {
     if ("stealth" in ev.data) $("stealthBox").checked = !!ev.data.stealth;
     if ("session_id" in ev.data) agentSession = ev.data.session_id || null;
     for (const k of ["max_steps", "search", "keep"]) if (k in ev.data) embedCfg[k] = ev.data[k];
+    if ("sess" in ev.data) {
+      const x = ev.data.sess;
+      $("sessBox").hidden = !x;
+      if (x) { $("sessTxt").textContent = x.text; $("sessTxt").title = x.text; $("sessEnd").hidden = !x.end; }
+    }
   });
-  // Quick Guide (left of the message box) runs Arbit Agent's tour; Upload (under it) attaches files to the next message
-  $("guideBtn").hidden = false; $("guideBtn").onclick = () => toParent({type: "guide"});
+  // the session box left of the message box mirrors Arbit Agent's (Quick Guide is in Arbit Agent's side panel);
+  // its buttons act there. Upload (under it) attaches files to the next message
+  $("sessFresh").onclick = () => toParent({type: "sess_fresh"});
+  $("sessEnd").onclick = () => toParent({type: "sess_end"});
   $("upRow").hidden = false;
   $("upFiles").onchange = async () => {
     const picked = [...$("upFiles").files]; $("upFiles").value = "";
@@ -644,10 +676,12 @@ if (EMBED) {
 function agentCard(row) {
   const el = document.createElement("div");
   el.className = "agentcard";
-  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small" type="button">Stop</button></div>
-    <div class="goal"></div><div class="st"></div><img alt="Live view of the agent's browser" hidden>`;
+  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small fu" type="button" title="Send Llama a follow-up when this task is done, without stopping it">Follow-up</button><button class="ghost small stopb" type="button">Stop</button></div>
+    <div class="goal"></div><div class="st"></div><img alt="Live view of the agent's browser" hidden><div class="out" hidden></div>`;
   row.querySelector(".body").prepend(el);
-  const ph = el.querySelector(".ph"), st = el.querySelector(".st"), img = el.querySelector("img"), stop = el.querySelector("button");
+  const ph = el.querySelector(".ph"), st = el.querySelector(".st"), img = el.querySelector("img"), stop = el.querySelector(".stopb"), fu = el.querySelector(".fu");
+  fu.onclick = () => queueFollowup();
+  agentBusy = true;
   let tid = null, timer = null, frameN = -1, url = null;
   const frame = async () => {
     if (!tid) return;
@@ -671,7 +705,18 @@ function agentCard(row) {
         ph.textContent = `Step ${e.step}`;
         st.textContent = [e.note, e.title || e.url].filter(Boolean).join(" · ");
       } else if (e.type === "agent_end") {
-        clearInterval(timer); timer = null; if (EMBED) frame(); stop.remove();
+        clearInterval(timer); timer = null; if (EMBED) frame(); stop.remove(); fu.remove(); agentBusy = false;
+        // the spoken summary has no URLs: the result's links and the agent's files are listed here
+        const out = el.querySelector(".out");
+        for (const u of e.links || []) {
+          const a = document.createElement("a"); a.href = u; a.target = "_blank"; a.rel = "noopener"; a.textContent = u; out.append(a);
+        }
+        for (const f of e.files || []) {
+          const b = document.createElement("button"); b.type = "button"; b.className = "ghost small dl";
+          b.textContent = "\u2193 " + f.name.split("/").pop(); b.title = "Download " + f.name;
+          b.onclick = () => downloadFile(tid, f.name, b); out.append(b);
+        }
+        out.hidden = !out.childElementCount;
         const credits = e.credits_used != null ? ` · ${e.credits_used} credit${e.credits_used === 1 ? "" : "s"}` : "";
         ph.textContent = `${{completed: "Done", stopped: "Stopped", error: "Failed"}[e.status] || e.status} · ${e.steps} step${e.steps === 1 ? "" : "s"}${credits}`;
         if (isCredits()) setTimeout(() => refreshTrial(true), 500);
@@ -679,11 +724,40 @@ function agentCard(row) {
     },
     done(aborted) {
       if (timer) { clearInterval(timer); timer = null; }
+      agentBusy = false; fu.remove();
       if (aborted && tid && stop.isConnected) { stop.remove(); ph.textContent = "Stopped"; if (isCredits()) setTimeout(() => refreshTrial(true), 1500); }
     }
   };
   return c;
 }
+
+// A file the agent made: fetched with the key header, then saved under its own name
+async function downloadFile(tid, name, btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(`/api/agent/file/${tid}/${name.split("/").map(encodeURIComponent).join("/")}`, {headers: {"x-api-market-key": getKey()}});
+    if (!r.ok) throw new Error();
+    const u = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = u; a.download = name.split("/").pop(); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 10000);
+  } catch { btn.textContent = "Download failed"; }
+  btn.disabled = false;
+}
+
+// Follow-up while the agent works: the message waits (shown above the box, × cancels) and is sent when the task's
+// reply is done, so it continues in the same browser instead of stopping the task
+let agentBusy = false, queued = "";
+function queueFollowup() {
+  const t = input.value.trim();
+  if (!t) { input.focus(); input.placeholder = "Type your follow-up, then press Follow-up or Enter"; return; }
+  queued = queued ? queued + "\n" + t : t; input.value = ""; autosize(); showQueued(); input.focus();
+}
+function showQueued() {
+  const box = $("queued");
+  box.hidden = !queued;
+  if (queued) { box.querySelector("span").textContent = "Follow-up queued, sent when this task is done: " + queued; }
+}
+$("queuedX").onclick = () => { queued = ""; showQueued(); };
 
 // Server voice: Arbit's own speech models on the chat model's GPU (faster-whisper to hear, Kokoro to speak), for
 // Arbit keys, free inside the message. The mic is opened with the browser's echo cancellation, so it can stay open
