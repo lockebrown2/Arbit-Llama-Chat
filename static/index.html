@@ -158,13 +158,13 @@
   .queued[hidden]{display:none}
   .queued span{flex:1;min-width:0;white-space:pre-wrap}
   .queued button{width:auto;padding:0 8px}
-  .agentcard .ah .fu{margin-left:auto}
-  .agentcard .ah .fu + .stopb{margin-left:0}
+  #fuBtn{background:#1b2440;color:var(--acc);border:1px solid #2f3a66;border-radius:8px;padding:9px 12px;font-weight:600;width:auto;white-space:nowrap}
+  #fuBtn[hidden]{display:none}
   .agentcard .out{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
   .agentcard .out[hidden]{display:none}
   .agentcard .out a{color:var(--acc);word-break:break-all;flex-basis:100%}
   .agentcard .out .dl{width:auto}
-  .uprow{max-width:780px;margin:8px auto 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+  .uprow{max-width:780px;margin:8px auto 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;font-size:12.5px;color:var(--muted)}
   .uprow[hidden]{display:none}
   @media (max-width:600px){.formrow{flex-wrap:wrap}.formrow form{flex-basis:100%}.sessbox{order:2;width:100%;flex-direction:row;align-items:center}.sessbox .stxt{flex:1}}
   .uprow label{cursor:pointer;width:auto}
@@ -309,7 +309,7 @@
         <div class="pills" id="pills"></div>
         <div class="trialrow" id="trialRow" hidden>
           <button class="ghost trialbtn" id="trialBtn" type="button">Free trial</button>
-          <div class="sub" id="trialSub">Free credits for chat and Arbit Agent. No sign-up, no card.</div>
+          <div class="sub" id="trialSub">Free credits for chat and Arbit Agent. No sign-up, no credit card needed.</div>
         </div>
       </div>
     </div>
@@ -324,9 +324,10 @@
         <button class="iconbtn" id="micBtn" type="button" title="Speak your message" aria-label="Speak your message" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
         <button class="iconbtn" id="ttsBtn" type="button" title="Read replies aloud: off" aria-label="Read replies aloud" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>
         <button class="iconbtn" id="hfBtn" type="button" title="Hands-free conversation: off" aria-label="Hands-free conversation" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/></svg></button>
+        <button id="fuBtn" type="button" title="Talk with Llama while the task runs, without stopping it" hidden>Follow-up</button>
         <button class="btn" id="send" type="submit">Send</button>
       </form></div>
-      <div class="uprow" id="upRow" hidden><label class="ghost small" for="upFiles" title="PDF, Word, Excel, CSV, text or images, up to 5 files of 15 MB each. They go with your next message, for the agent's next task.">Upload</label><input type="file" id="upFiles" multiple hidden><span id="upNames"></span></div>
+      <div class="uprow" id="upRow" hidden><span id="upNames"></span><label class="ghost small" for="upFiles" title="PDF, Word, Excel, CSV, text or images, up to 5 files of 15 MB each. They go with your next message, for the agent's next task.">Upload</label><input type="file" id="upFiles" multiple hidden></div>
       <div class="note"><span id="count" hidden></span><b id="pttNote"></b>Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
     </div>
   </section>
@@ -580,7 +581,7 @@ async function submit() {
     controller = null;
     setBusy(false);
     input.focus();
-    agentBusy = false; agentNow = null;
+    setAgentBusy(false); agentNow = null;
     if (queued) { input.value = queued + (input.value.trim() ? "\n" + input.value.trim() : ""); queued = ""; showQueued(); setTimeout(submit, 300); }
     if (reply && isTrial() && trialLeft === 0) setTimeout(usedUpWindow, 1200);
   }
@@ -637,6 +638,7 @@ if (EMBED) {
     if ("stealth" in ev.data) $("stealthBox").checked = !!ev.data.stealth;
     if ("session_id" in ev.data) agentSession = ev.data.session_id || null;
     for (const k of ["max_steps", "search", "keep"]) if (k in ev.data) embedCfg[k] = ev.data[k];
+    if (ev.data.voice) setVoiceFromParent(ev.data.voice);
     if ("sess" in ev.data) {
       const x = ev.data.sess;
       $("sessBox").hidden = !x;
@@ -664,7 +666,7 @@ if (EMBED) {
   addMessage("assistant").bubble.textContent = !arbitKey()
     ? (getKey() ? "Chat mode runs on Arbit credits, so it needs an Arbit key. Log in on Arbit Agent with one." : "Log in on Arbit Agent to talk with it.")
     : "Hi, I can do things on the web for you in the browser above. What should I do?";
-  toParent({type: "ready"}); }, 0);
+  toParent({type: "ready"}); voiceToParent(); }, 0);
   // not hands-free on start: point at the headphones and say what each voice button does
   let tries = 0;
   const coach = () => {
@@ -685,12 +687,11 @@ if (EMBED) {
 function agentCard(row) {
   const el = document.createElement("div");
   el.className = "agentcard";
-  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small fu" type="button" title="Talk with Llama while the task runs, without stopping it">Follow-up</button><button class="ghost small stopb" type="button">Stop</button></div>
+  el.innerHTML = `<div class="ah"><b>${EMBED ? "Browser agent" : "Web agent"}</b><span class="ph">Starting</span><button class="ghost small stopb" type="button">Stop</button></div>
     <div class="goal"></div><div class="st"></div><img alt="Live view of the agent's browser" hidden><div class="out" hidden></div>`;
   row.querySelector(".body").prepend(el);
-  const ph = el.querySelector(".ph"), st = el.querySelector(".st"), img = el.querySelector("img"), stop = el.querySelector(".stopb"), fu = el.querySelector(".fu");
-  fu.onclick = () => sideTurn();
-  agentBusy = true;
+  const ph = el.querySelector(".ph"), st = el.querySelector(".st"), img = el.querySelector("img"), stop = el.querySelector(".stopb");
+  setAgentBusy(true);
   let tid = null, timer = null, frameN = -1, url = null;
   const frame = async () => {
     if (!tid) return;
@@ -715,7 +716,7 @@ function agentCard(row) {
         ph.textContent = `Step ${e.step}`;
         st.textContent = [e.note, e.title || e.url].filter(Boolean).join(" · ");
       } else if (e.type === "agent_end") {
-        clearInterval(timer); timer = null; if (EMBED) frame(); stop.remove(); fu.remove(); agentBusy = false;
+        clearInterval(timer); timer = null; if (EMBED) frame(); stop.remove(); setAgentBusy(false);
         // the spoken summary has no URLs: the result's links and the agent's files are listed here
         const out = el.querySelector(".out");
         for (const u of e.links || []) {
@@ -734,7 +735,7 @@ function agentCard(row) {
     },
     done(aborted) {
       if (timer) { clearInterval(timer); timer = null; }
-      agentBusy = false; fu.remove();
+      setAgentBusy(false);
       if (aborted && tid && stop.isConnected) { stop.remove(); ph.textContent = "Stopped"; if (isCredits()) setTimeout(() => refreshTrial(true), 1500); }
     }
   };
@@ -758,6 +759,9 @@ async function downloadFile(tid, name, btn) {
 // request for more web work waits (shown above the box, × cancels) and is sent when the task's reply is done, so it
 // continues in the same browser instead of stopping the task; "stop" stops it.
 let agentBusy = false, queued = "", agentNow = null, sideBusy = false;
+// Follow-up sits left of Stop in the message box while the agent works
+function setAgentBusy(on) { agentBusy = on; $("fuBtn").hidden = !on; }
+$("fuBtn").onclick = () => sideTurn();
 async function sideTurn() {
   const text = input.value.trim();
   if (!text) { input.focus(); input.placeholder = "Type your follow-up, then press Follow-up or Enter"; return; }
@@ -1171,6 +1175,7 @@ const voice = (() => {
     spk.classList.toggle("on", on); spk.setAttribute("aria-pressed", on);
     spk.title = "Read replies aloud: " + (on ? "on" : "off");
     if (!on) v.stop();
+    voiceToParent();
   };
   v.hint = (text) => {
     input.placeholder = text;
@@ -1370,17 +1375,18 @@ const voice = (() => {
     }
     const arbit = (sv.available || !fb()) && sv.VOICES.some(([id]) => "k:" + id === want);
     sel.value = arbit || all.some((x) => x.voiceURI === want) ? want : (sv.available || !fb()) && (!want || !fb()) ? "k:af_heart" : "";
+    voiceToParent();
   }
   // server voice: check now, and every minute (a GPU may come up later); the voice list follows
   const svCheck = () => sv.check().then((on) => { if (v.tts && fb() && !!sel.querySelector('option[value^="k:"]') !== on) fillVoices(); });
   svCheck(); setInterval(() => { if (!document.hidden) svCheck(); }, 60000);
-  function showRate() { rate.value = v.rate; rateVal.textContent = v.rate.toFixed(2).replace(/0$/, "") + "×"; }
+  function showRate() { rate.value = v.rate; rateVal.textContent = v.rate.toFixed(2).replace(/0$/, "") + "×"; voiceToParent(); }
   if (v.tts) {
     $("voiceField").hidden = false;
     fillVoices(); synth?.addEventListener?.("voiceschanged", fillVoices); showRate();
     const fbBox = $("voiceFb");
     fbBox.checked = fb();
-    fbBox.onchange = () => { localStorage.setItem(LS.voicefb, fbBox.checked ? "1" : "0"); fillVoices(); v.hint(fbBox.checked ? "Browser voice fallback on." : "Voice stays on Arbit's servers."); };
+    fbBox.onchange = () => { localStorage.setItem(LS.voicefb, fbBox.checked ? "1" : "0"); fillVoices(); voiceToParent(); v.hint(fbBox.checked ? "Browser voice fallback on." : "Voice stays on Arbit's servers."); };
     sel.onchange = () => { localStorage.setItem(LS.voice, sel.value); v.speak("Hi, this is how I will read replies.", $("voicePreview")); };
     rate.oninput = () => { v.rate = +rate.value; localStorage.setItem(LS.rate, v.rate); showRate(); };
     rate.onchange = () => v.speak("This is my reading speed.", $("voicePreview"));
@@ -1400,6 +1406,29 @@ const voice = (() => {
   }
   return v;
 })();
+
+// Chat mode: Arbit Agent shows the voice settings in its side panel (this page's settings panel is hidden there).
+// This page sends the voice list and current choices; Arbit Agent sends back what the user changed.
+function voiceToParent() {
+  let v; try { v = voice; } catch { return; }  // called while the voice code is still starting up
+  if (!EMBED || !v || !v.tts) return;
+  const sel = $("voiceSel"), opts = [];
+  for (const g of sel.children) {
+    if (g.tagName === "OPTGROUP") for (const o of g.children) opts.push({g: g.label, v: o.value, t: o.textContent});
+    else opts.push({g: "", v: g.value, t: g.textContent});
+  }
+  toParent({type: "voice", options: opts, voice: sel.value, rate: v.rate, fb: $("voiceFb").checked, tts: v.auto});
+}
+function setVoiceFromParent(x) {
+  let v; try { v = voice; } catch { return; }
+  if (!v || !v.tts) return;
+  if ("fb" in x && x.fb !== $("voiceFb").checked) { $("voiceFb").checked = !!x.fb; $("voiceFb").onchange(); }
+  if ("voice" in x && x.voice !== $("voiceSel").value) { $("voiceSel").value = x.voice; $("voiceSel").onchange(); }
+  if ("rate" in x) { const r = $("voiceRate"); r.value = x.rate; r.oninput(); if (x.final) r.onchange(); }
+  if ("tts" in x && !!x.tts !== v.auto) $("ttsBtn").click();
+  if (x.preview) $("voicePreview").click();
+  voiceToParent();
+}
 
 // Composer
 const maxInput = () => (cfg.limits && cfg.limits.input) || 4000;
@@ -1553,7 +1582,7 @@ const isTrial = () => getKey().startsWith("trial-") && !isCredits();
 let trialLeft = null;
 const trialOn = () => !!(cfg.trial && cfg.trial.enabled);
 const trialLabel = () => `Get ${fmt(cfg.trial.credits || 100)} free credits`;
-const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per message, so ${fmt((cfg.trial.credits || 100) * 10)} messages), also on Arbit Agent. No sign-up, no card.`;
+const trialSub = () => `${fmt(cfg.trial.credits || 100)} free credits (0.1 per message, so ${fmt((cfg.trial.credits || 100) * 10)} messages), also on Arbit Agent. No sign-up, no credit card needed.`;
 function loginState() {
   const k = getKey(), b = $("loginBtn"), t = isTrial();
   if (agentOn && !/^(akc|trial)-/.test(k)) setAgent(false);
