@@ -311,7 +311,7 @@ async def chat(request: Request):
     headers = {"Content-Type": "application/json", "x-api-market-key": api_key}
   if use_agent:
     return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra,
-                       body.get("stealth") is True and not web, web)
+                       body.get("stealth") is True and not web, web, {} if web else _task_opts(body))
   payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
@@ -363,8 +363,28 @@ async def chat(request: Request):
   )
 
 
+def _task_opts(body: dict) -> dict:
+  """Arbit Agent's Chat mode sends its task settings (max steps, search first, follow-ups) and files from Upload."""
+  opts = {}
+  n = body.get("max_steps")
+  if isinstance(n, int) and not isinstance(n, bool):
+    opts["max_steps"] = max(1, min(100, n))
+  if body.get("search") in ("auto", "off"):
+    opts["search"] = body["search"]
+  if body.get("keep") is False:
+    opts["keep"] = False
+  files = body.get("files")
+  if isinstance(files, list):
+    ok = [{"name": str(f["name"])[:200], "data": f["data"]} for f in files[:5]
+          if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"].strip()
+          and isinstance(f.get("data"), str) and 0 < len(f["data"]) <= 21_000_000]
+    if ok:
+      opts["files"] = ok
+  return opts
+
+
 def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[dict], sid, refund_token, extra: dict,
-                stealth: bool = False, web: bool = False):
+                stealth: bool = False, web: bool = False, opts: dict | None = None):
   """Browser agent on: the model may run an agent task with the user's key (agentchat.py). The reply is NDJSON events;
   the message costs its usual 0.1 credit and the agent charges its steps on the same balance."""
   style = messages.pop(0)["content"] if messages[0]["role"] == "system" else ""
@@ -410,7 +430,7 @@ def _agent_turn(request: Request, api_key: str, headers: dict, messages: list[di
   async def refund(token):
     await give_back(api_key, False, token)
 
-  turn = agentchat.Turn(complete, agent, sid, style, stealth, web, charge, refund)
+  turn = agentchat.Turn(complete, agent, sid, style, stealth, web, charge, refund, opts or {})
 
   async def relay():
     try:
