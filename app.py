@@ -117,6 +117,17 @@ def index():
   return FileResponse(INDEX, headers={"Cache-Control": "no-cache"})
 
 
+_ICONS = {"favicon.ico": "image/x-icon", "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
+
+
+def _icon(name: str):
+  return FileResponse(INDEX.parent / name, media_type=_ICONS[name], headers={"Cache-Control": "public, max-age=86400"})
+
+
+for _n in _ICONS:  # favicons at the site root, where browsers and link previews look for them
+  app.add_api_route("/" + _n, (lambda n=_n: _icon(n)), methods=["GET"], include_in_schema=False)
+
+
 @app.get("/health")
 def health():
   return {"ok": True}
