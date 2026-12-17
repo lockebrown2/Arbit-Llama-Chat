@@ -147,6 +147,16 @@
   .composer{border-top:1px solid var(--line);padding:14px 24px 18px}
   .composer form{max-width:780px;margin:0 auto;display:flex;gap:10px;align-items:flex-end;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 12px}
   .composer form:focus-within{border-color:var(--acc)}
+  .formrow{max-width:780px;margin:0 auto;display:flex;gap:8px;align-items:stretch}
+  .formrow form{flex:1;min-width:0}
+  #guideBtn{flex:none;width:auto;padding:0 12px;font-size:13px;color:var(--acc);border-color:#2f3a66;white-space:nowrap}
+  .uprow{max-width:780px;margin:8px auto 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+  .uprow[hidden]{display:none}
+  @media (max-width:600px){.formrow{flex-wrap:wrap}.formrow form{flex-basis:100%}#guideBtn{order:2;padding:6px 12px}}
+  .uprow label{cursor:pointer;width:auto}
+  .uprow .chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:2px 4px 2px 8px;color:var(--text)}
+  .uprow .chip button{background:none;border:0;color:var(--muted);padding:0 4px;font-size:14px;line-height:1}
+  .uprow .uperr{color:#f87171}
   #input{border:0;background:transparent;padding:6px 0;resize:none;max-height:200px;height:34px;line-height:1.5}
   #input:focus{border:0}
   .composer .note #count{margin-right:8px;font-variant-numeric:tabular-nums}
@@ -293,13 +303,15 @@
       <div class="composer-top"><button class="ghost agenttog" id="webBtn" type="button" aria-pressed="false" title="Let Arbit Chat search the web and read pages to answer"><span class="sw"></span>Enable web agent</button><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="webnote" id="webNote" hidden>Want your chat to do more, like book flights, manage your calendar or do anything else online? <a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Click here to use Arbit Agent with Chat mode enabled.</a></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
+      <div class="formrow"><button class="ghost" id="guideBtn" type="button" title="A short tour of Arbit Agent's Chat mode" hidden>Quick Guide</button>
       <form id="form">
         <textarea id="input" rows="1" maxlength="4000" placeholder="Message Arbit Chat"></textarea>
         <button class="iconbtn" id="micBtn" type="button" title="Speak your message" aria-label="Speak your message" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg></button>
         <button class="iconbtn" id="ttsBtn" type="button" title="Read replies aloud: off" aria-label="Read replies aloud" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>
         <button class="iconbtn" id="hfBtn" type="button" title="Hands-free conversation: off" aria-label="Hands-free conversation" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-6h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-6H5a2 2 0 0 0-2 2z"/></svg></button>
         <button class="btn" id="send" type="submit">Send</button>
-      </form>
+      </form></div>
+      <div class="uprow" id="upRow" hidden><label class="ghost small" for="upFiles" title="PDF, Word, Excel, CSV, text or images, up to 5 files of 15 MB each. They go with your next message, for the agent's next task.">Upload</label><input type="file" id="upFiles" multiple hidden><span id="upNames"></span></div>
       <div class="note"><span id="count" hidden></span><b id="pttNote"></b>Enter to send, Shift+Enter for a new line. Answers can be wrong; check important facts.</div>
     </div>
   </section>
@@ -452,7 +464,7 @@ function setBusy(busy) {
 send.addEventListener("click", (e) => { if (controller) { e.preventDefault(); controller.abort(); } else if (voice.auto) voice.unlock(); });
 
 async function submit() {
-  const text = input.value.trim();
+  let text = input.value.trim();
   if (!text || controller) return;
   if (text.length > maxInput()) { showCount(); input.focus(); return; }  // e.g. long dictation
   if (!getKey()) { loginWindow(true); return; }
@@ -460,6 +472,7 @@ async function submit() {
   if (isCredits() && acct.credits_left === 0) { buyWindow("You're out of credits."); return; }
   voice.stop(); voice.stopMic(true);
   input.value = ""; autosize();
+  const files = upFiles.splice(0); if (files.length) { text += `\n\n(Attached: ${files.map(f => f.name).join(", ")})`; upNames(); }
   addMessage("user", text);
   history.push({role: "user", content: text});
   const {row, bubble} = addMessage("assistant", "");
@@ -476,7 +489,9 @@ async function submit() {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json", "x-api-market-key": getKey()},
-      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, web: useAgent && !EMBED, stealth: useAgent && EMBED && $("stealthBox").checked, session_id: useAgent ? agentSession : undefined}),
+      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, web: useAgent && !EMBED, stealth: useAgent && EMBED && $("stealthBox").checked,
+        session_id: useAgent && embedCfg.keep !== false ? agentSession : undefined,
+        ...(useAgent && EMBED ? {max_steps: embedCfg.max_steps, search: embedCfg.search, keep: embedCfg.keep, files: files.length ? files : undefined} : {})}),
       signal: controller.signal
     });
     if (!res.ok) {
@@ -544,6 +559,17 @@ async function submit() {
 // message that doesn't use it, 3 for one that does. Either way its steps show in a card above the reply, and one
 // agent session per chat lets follow-ups continue it.
 let agentOn = false, agentSession = null;
+const embedCfg = {};  // Chat mode: Arbit Agent's task settings (max_steps, search, keep)
+const upFiles = [];   // Chat mode: files from Upload, sent with the next message
+function upNames(err = "") {
+  const box = $("upNames"); box.innerHTML = "";
+  upFiles.forEach((f, i) => {
+    const c = document.createElement("span"); c.className = "chip"; c.textContent = f.name;
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "\u00d7"; x.title = "Remove"; x.setAttribute("aria-label", "Remove " + f.name);
+    x.onclick = () => { upFiles.splice(i, 1); upNames(); }; c.append(x); box.append(c);
+  });
+  if (err) { const e = document.createElement("span"); e.className = "uperr"; e.textContent = err; box.append(e); }
+}
 const arbitKey = () => /^(akc|trial)-/.test(getKey()) && !isTrial();
 function setAgent(on) {
   agentOn = on;
@@ -576,7 +602,22 @@ if (EMBED) {
     if (!PARENT || ev.origin !== PARENT || ev.source !== window.parent || !ev.data || ev.data.source !== "arbit-agent") return;
     if ("stealth" in ev.data) $("stealthBox").checked = !!ev.data.stealth;
     if ("session_id" in ev.data) agentSession = ev.data.session_id || null;
+    for (const k of ["max_steps", "search", "keep"]) if (k in ev.data) embedCfg[k] = ev.data[k];
   });
+  // Quick Guide (left of the message box) runs Arbit Agent's tour; Upload (under it) attaches files to the next message
+  $("guideBtn").hidden = false; $("guideBtn").onclick = () => toParent({type: "guide"});
+  $("upRow").hidden = false;
+  $("upFiles").onchange = async () => {
+    const picked = [...$("upFiles").files]; $("upFiles").value = "";
+    let err = "";
+    for (const f of picked) {
+      if (upFiles.length >= 5) { err = "Up to 5 files."; break; }
+      if (f.size > 15 * 2 ** 20) { err = `${f.name} is larger than 15 MB.`; continue; }
+      const data = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = bad; r.readAsDataURL(f); });
+      if (data) upFiles.push({name: f.name, data});
+    }
+    upNames(err); input.focus();
+  };
   // after the whole script has run (arbitKey() needs isTrial, defined further down)
   setTimeout(() => { setAgent(arbitKey());
   addMessage("assistant").bubble.textContent = !arbitKey()

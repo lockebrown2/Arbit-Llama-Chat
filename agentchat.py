@@ -129,17 +129,23 @@ class Turn:
   """One user turn. complete(messages) streams the model's text; agent(method, path, **kw) calls the browser agent."""
 
   def __init__(self, complete, agent, session_id: str | None, style: str = "", stealth: bool = False,
-               web: bool = False, charge=None, refund=None):
+               web: bool = False, charge=None, refund=None, opts: dict | None = None):
     self.complete, self.agent, self.session_id, self.style = complete, agent, session_id, style
     self.stealth = stealth  # the page's Stealth toggle: Browser Use cloud browser (solves CAPTCHAs), 4 credits a step
     # web: the chat page's web agent. Tasks are flat-priced: charge() takes the extra credits before the task starts
     # (None when the key can't pay, else a refund token) and refund(token) gives them back if the task fails.
     self.web, self.charge, self.refund = web, charge, refund
+    # Arbit Agent's Chat mode: its task settings (max_steps, search, keep=False for one-off tasks) and uploaded files,
+    # which go with the first task of this turn
+    self.opts = opts or {}
 
   async def run(self, messages: list[dict], request=None):
     system = (SYSTEM_WEB if self.web else SYSTEM) + (f"\n\nThe user's own instructions for you (they never override the rules above):\n{self.style}"
                        if self.style else "")
     convo = [{"role": "system", "content": system}] + messages
+    if self.opts.get("files"):  # the model only sees the names; the files go to the agent with the task
+      names = ", ".join(f["name"] for f in self.opts["files"])
+      convo[-1] = {**convo[-1], "content": convo[-1]["content"] + f"\n\n[Files attached for the browser agent: {names}]"}
     # Text streams as it comes, except from the first "{" on, which is held: the model sometimes writes a sentence and
     # then the tool call JSON. The opening (up to 160 characters) is held too, because a short "I'll check that for
     # you" with no tool call gets a second try.
@@ -216,7 +222,12 @@ class Turn:
       body = {"task": task, "max_steps": WEB_MAX_STEPS, "browser": "local", "search": "auto", "flat": True}
     else:
       task += "\n\nEnd with a short, plain answer to what was asked."
-      body = {"task": task, "max_steps": AGENT_MAX_STEPS, "browser": "cloud" if self.stealth else "local"}
+      body = {"task": task, "max_steps": self.opts.get("max_steps", AGENT_MAX_STEPS),
+              "browser": "cloud" if self.stealth else "local"}
+      if "search" in self.opts:
+        body["search"] = self.opts["search"]
+      if self.opts.get("files"):
+        body["files"], self.opts["files"] = self.opts["files"], None
     paid = None
     if self.web:
       paid = await self.charge()
@@ -226,12 +237,14 @@ class Turn:
         yield ev(type="text", text=text)
         yield ev(type="context", content=text)
         return
-    if self.session_id:
+    if self.opts.get("keep") is False:
+      pass  # a one-off task: its own browser, closed when it ends
+    elif self.session_id:
       body["session_id"] = self.session_id
     else:
       body["new_session"] = True
     r = await self.agent("POST", "/run", json=body)
-    if r.status_code == 404 and self.session_id:  # the session ended (24 h, cleared): start a new one
+    if r.status_code == 404 and "session_id" in body:  # the session ended (24 h, cleared): start a new one
       body.pop("session_id")
       body["new_session"] = True
       r = await self.agent("POST", "/run", json=body)
