@@ -8,7 +8,8 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 import agentchat
 import history
@@ -112,9 +113,34 @@ async def _vlog(request: Request):
   return {"ok": True}
 
 
+# Arbit Chat is no longer a product of its own: the chat page lives on as the Arbit Live Demo Sandbox at
+# arbitapi.com/demo-bot (arbit-landing proxies that path to GET /demo-bot here), the target Arbit Agent registers on,
+# starts a trial on and chats with. On chat.arbitapi.com the page redirects there; the API stays on this host, and
+# Arbit Agent's Chat mode keeps loading /?embed=agent in its frame.
+SITE_URL = (os.environ.get("SITE_URL") or "https://arbitapi.com").strip().rstrip("/")
+CHAT_PUBLIC_URL = (os.environ.get("CHAT_PUBLIC_URL") or "https://chat.arbitapi.com").strip().rstrip("/")
+REDIRECT_HOSTS = {h.strip().lower() for h in (os.environ.get("CHAT_REDIRECT_HOSTS") or "chat.arbitapi.com").split(",") if h.strip()}
+SITE_ORIGINS = [o.strip() for o in (os.environ.get("SITE_ORIGINS") or "https://arbitapi.com,https://www.arbitapi.com").split(",") if o.strip()]
+# the sandbox page on arbitapi.com calls this API from the browser, so trial limits still see the visitor's own IP
+app.add_middleware(CORSMiddleware, allow_origins=SITE_ORIGINS, allow_methods=["GET", "POST", "DELETE", "PUT", "PATCH"],
+                   allow_headers=["*"], expose_headers=["X-Credits-Left", "X-Trial-Left", "X-Frame-N"], max_age=600)
+SANDBOX_HEAD = ('<meta name="robots" content="noindex"><script>window.ARBIT_CHAT_API = %s;</script>'
+                '<style>.sandbox-banner{display:block!important}</style>')
+
+
 @app.get("/")
-def index():
+def index(request: Request):
+  if (request.url.hostname or "").lower() in REDIRECT_HOSTS and request.query_params.get("embed") != "agent":
+    q = request.url.query
+    return RedirectResponse(f"{SITE_URL}/demo-bot" + ("?" + q if q else ""), status_code=301)
   return FileResponse(INDEX, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/demo-bot")
+def demo_bot():
+  """The sandbox page: this chat with its banner, calling this API at CHAT_PUBLIC_URL."""
+  html = INDEX.read_text().replace("</head>", SANDBOX_HEAD % json.dumps(CHAT_PUBLIC_URL) + "</head>", 1)
+  return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 _ICONS = {"favicon.ico": "image/x-icon", "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
@@ -298,18 +324,25 @@ async def chat(request: Request):
                        "agent.arbitapi.com.", "agent_key")
   extra = {}
   refund_token = None
+  # Arbit Agent's Chat mode (the page in its frame) orchestrates the agent: those messages and voice are free, the
+  # agent's steps are what cost credits. The key is still checked with the agent before the model is called.
+  orchestrate = body.get("orchestrate") is True and not web
   if kind == "agent":
     if not (TRIAL_BASE_URL and TRIAL_SECRET):
       return _error(503, "Arbit credits are not set up on this site yet.")
     try:
-      r = await agent_call("POST", "/api/credits/charge", api_key, json={"n": 1})
+      r = await (agent_call("GET", "/api/trial", api_key) if orchestrate
+                 else agent_call("POST", "/api/credits/charge", api_key, json={"n": 1}))
     except httpx.HTTPError:
-      return _error(502, "Could not reach the Arbit agent to charge the message. Try again shortly.")
+      return _error(502, "Could not reach the Arbit agent to check your key. Try again shortly.")
     if r.status_code != 200:
       return _agent_error(r)
     paid = r.json()
-    refund_token = paid["refund_token"]
-    extra["X-Credits-Left"] = str(paid["credits_left"])
+    if orchestrate:
+      extra["X-Credits-Left"] = str(paid.get("credits"))
+    else:
+      refund_token = paid["refund_token"]
+      extra["X-Credits-Left"] = str(paid["credits_left"])
     endpoint_url = f"{TRIAL_BASE_URL}/chat/completions"
     headers = {"Content-Type": "application/json", TRIAL_SECRET_HEADER: TRIAL_SECRET,
                TRIAL_USER_HEADER: "chat-akc-" + api_key[-8:]}

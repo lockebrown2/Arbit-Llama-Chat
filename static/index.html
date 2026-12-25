@@ -269,16 +269,20 @@
   .keyshow code { flex:1; min-width:0; overflow-wrap:anywhere; font:13px ui-monospace,SFMono-Regular,Menlo,monospace; user-select:all; }
   .keyshow button { margin:0; padding:6px 12px; width:auto; }
   .keynote { font-size:12px; opacity:.75; margin:4px 0 10px; }
+  /* Arbit Live Demo Sandbox (arbitapi.com/demo-bot): the server's /demo-bot route turns the banner on */
+  .sandbox-banner{display:none;padding:7px 16px;text-align:center;font-size:12.5px;line-height:1.45;color:#a7b0c6;background:#11131c;border-bottom:1px solid #262a3a}
+  .sandbox-banner b{color:#e6e8ee;font-weight:600}
+  html.embed .sandbox-banner{display:none!important}
 </style>
 </head>
 <body>
+<div class="sandbox-banner" role="note"><b>Arbit Live Demo Sandbox</b> — Target environment used by Arbit Agent to demonstrate autonomous account registration, trial signup, and multi-turn AI-to-AI chat.</div>
 <header>
   <a class="logo" href="https://arbitapi.com/"><i></i>Arbit</a>
-  <h1>Chat <span>— Talk to Llama 3.1 8B</span></h1>
+  <h1>Demo Bot <span>— Talk to Llama 3.1 8B</span></h1>
   <nav>
     <a href="https://arbitapi.com/">Home</a>
-    <span class="dd"><a id="agentlink" href="https://agent.arbitapi.com/" aria-haspopup="true">Agent</a><span class="ddm"><div><a id="agentlink2" href="https://agent.arbitapi.com/">Agent<small>Run tasks in a browser</small></a><a id="apilink" href="https://agent.arbitapi.com/developers">Agent API<small>Docs for your own code</small></a></div></span></span>
-    <a class="on" href="/">Chat</a>
+    <span class="dd"><a id="agentlink" href="https://arbitapi.com/" aria-haspopup="true">Agent</a><span class="ddm"><div><a id="agentlink2" href="https://arbitapi.com/">Agent<small>Run tasks in a browser</small></a><a id="apilink" href="https://agent.arbitapi.com/developers">Agent API<small>Docs for your own code</small></a></div></span></span>
     <a href="https://arbitapi.com/pricing/">Pricing</a>
     <a class="credchip" id="credchip" href="#" title="Sign in, see your Arbit credits (shared with Arbit Agent) and buy more">Sign in</a>
   </nav>
@@ -349,6 +353,10 @@
   </section>
 </main>
 <script>
+// On arbitapi.com/demo-bot the page comes through the site's proxy and its API stays on chat.arbitapi.com
+// (window.ARBIT_CHAT_API, set by the /demo-bot route): calls to /api/... go there.
+const CHAT_API = window.ARBIT_CHAT_API && new URL(window.ARBIT_CHAT_API).origin !== location.origin ? window.ARBIT_CHAT_API : "";
+if (CHAT_API) { const f0 = window.fetch.bind(window); window.fetch = (u, o) => f0(typeof u === "string" && u.startsWith("/api/") ? CHAT_API + u : u, o); }
 // Visitor analytics (no cookies): page views and sent messages go to the Arbit collector on agent.arbitapi.com.
 function hit(kind, detail) {
   try { navigator.sendBeacon("https://agent.arbitapi.com/api/hit", JSON.stringify({path: location.pathname, ref: document.referrer, kind, detail})); } catch (e) {}
@@ -401,7 +409,7 @@ if (loggedOutElsewhere()) localStorage.removeItem(LS.key);
 // Arbit Agent's Chat mode loads this page in a frame (?embed=agent) under its browser view: Llama runs the
 // conversation and calls the browser agent, and Arbit Agent shows the agent's browser. They talk by postMessage.
 const EMBED = new URLSearchParams(location.search).get("embed") === "agent";
-const PARENT_OK = /^https:\/\/agent\.arbitapi\.com$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const PARENT_OK = /^https:\/\/((www|agent)\.)?arbitapi\.com$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const PARENT = (() => {
   if (!EMBED || window.parent === window) return "";
   const o = (location.ancestorOrigins && location.ancestorOrigins[0]) || (document.referrer ? new URL(document.referrer).origin : "");
@@ -538,7 +546,7 @@ async function submit() {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json", "x-api-market-key": getKey()},
-      body: JSON.stringify({system: system.value, messages: history, agent: useAgent, web: useAgent && !EMBED, stealth: useAgent && EMBED && $("stealthBox").checked,
+      body: JSON.stringify({system: system.value, messages: history, orchestrate: EMBED, agent: useAgent, web: useAgent && !EMBED, stealth: useAgent && EMBED && $("stealthBox").checked,
         session_id: useAgent && embedCfg.keep !== false ? agentSession : undefined,
         ...(useAgent && EMBED ? {max_steps: embedCfg.max_steps, search: embedCfg.search, keep: embedCfg.keep, files: files.length ? files : undefined} : {})}),
       signal: controller.signal
@@ -637,7 +645,7 @@ function setAgent(on) {
     localStorage.setItem(LS.agent, on ? "1" : "0");
     const b = $("webBtn"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
     $("webNote").hidden = !on;
-    $("agentMore").href = "https://agent.arbitapi.com/" + (on && getKey() ? "#k=" + encodeURIComponent(getKey()) + "&chat=1" : "");
+    $("agentMore").href = "https://arbitapi.com/" + (on && getKey() ? "#k=" + encodeURIComponent(getKey()) + "&chat=1" : "");
   }
   input.placeholder = !on ? "Message Arbit Chat" : EMBED ? "Message, or give it a web task" : "Ask anything; it can search the web";
 }
@@ -805,7 +813,7 @@ async function sideTurn() {
   let reply = "";
   try {
     const res = await fetch("/api/chat", {method: "POST", headers: {"Content-Type": "application/json", "x-api-market-key": getKey()},
-      body: JSON.stringify({system: system.value, messages: history,
+      body: JSON.stringify({system: system.value, messages: history, orchestrate: EMBED,
         during: {goal: task.goal, step: task.step, note: task.note, url: task.url, title: task.title}})});
     if (!res.ok) { let msg = `Request failed (${res.status}).`; try { msg = (await res.json()).error || msg; } catch {} throw new Error(msg); }
     if (res.headers.get("X-Credits-Left") !== null) { acct = {...(acct || {kind: "credits"}), credits_left: +res.headers.get("X-Credits-Left")}; loginState(); }
@@ -925,7 +933,7 @@ registerProcessor("pcm16k",P);`;
   class Rec {
     constructor() { this.continuous = false; this.interimResults = true; this.lang = "en-US"; this.onresult = this.onerror = this.onend = null; this.ended = false; this.nf = 0; }
     start() {
-      const ws = this.ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/voice/stt");
+      const ws = this.ws = new WebSocket((CHAT_API ? CHAT_API.replace(/^http/, "ws") : (location.protocol === "https:" ? "wss://" : "ws://") + location.host) + "/api/voice/stt");
       ws.binaryType = "arraybuffer";
       this.ready = false;
       ws.onopen = () => ws.send(JSON.stringify({type: "auth", key: getKey()}));
@@ -1629,7 +1637,7 @@ function loginState() {
     : acct.credits_left < 0 ? `${fmtC(-acct.credits_left)} overage` : `${fmtC(acct.credits_left)} credits`;
   chip.classList.toggle("low", c && acct.credits_left < 10 && !(acct.overage || {}).enabled);
   const kf = c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "";
-  $("agentlink").href = $("agentlink2").href = "https://agent.arbitapi.com/" + kf;
+  $("agentlink").href = $("agentlink2").href = "https://arbitapi.com/" + kf;
   $("apilink").href = "https://agent.arbitapi.com/developers" + kf;
   const banner = $("keyBanner");
   banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
