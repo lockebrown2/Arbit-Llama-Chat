@@ -113,33 +113,31 @@ async def _vlog(request: Request):
   return {"ok": True}
 
 
-# Arbit Chat is no longer a product of its own: the chat page lives on as the Arbit Live Demo Sandbox at
-# arbitapi.com/demo-bot (arbit-landing proxies that path to GET /demo-bot here), the target Arbit Agent registers on,
-# starts a trial on and chats with. On chat.arbitapi.com the page redirects there; the API stays on this host, and
-# Arbit Agent's Chat mode keeps loading /?embed=agent in its frame.
+# Arbit Chat's page is arbitapi.com/chat (arbit-landing proxies that path to GET /demo-bot here, its old name, which still
+# leads there). On chat.arbitapi.com the page redirects to it; the API stays on this host, and Arbit Agent's Chat mode
+# loads /?embed=agent in its frame.
 SITE_URL = (os.environ.get("SITE_URL") or "https://arbitapi.com").strip().rstrip("/")
 CHAT_PUBLIC_URL = (os.environ.get("CHAT_PUBLIC_URL") or "https://chat.arbitapi.com").strip().rstrip("/")
 REDIRECT_HOSTS = {h.strip().lower() for h in (os.environ.get("CHAT_REDIRECT_HOSTS") or "chat.arbitapi.com").split(",") if h.strip()}
 SITE_ORIGINS = [o.strip() for o in (os.environ.get("SITE_ORIGINS") or "https://arbitapi.com,https://www.arbitapi.com").split(",") if o.strip()]
-# the sandbox page on arbitapi.com calls this API from the browser, so trial limits still see the visitor's own IP
+# the page on arbitapi.com calls this API from the browser, so trial limits still see the visitor's own IP
 app.add_middleware(CORSMiddleware, allow_origins=SITE_ORIGINS, allow_methods=["GET", "POST", "DELETE", "PUT", "PATCH"],
                    allow_headers=["*"], expose_headers=["X-Credits-Left", "X-Trial-Left", "X-Frame-N"], max_age=600)
-SANDBOX_HEAD = ('<meta name="robots" content="noindex"><script>window.ARBIT_CHAT_API = %s;</script>'
-                '<style>.sandbox-banner{display:block!important}</style>')
+PAGE_HEAD = '<script>window.ARBIT_CHAT_API = %s;</script>'
 
 
 @app.get("/")
 def index(request: Request):
   if (request.url.hostname or "").lower() in REDIRECT_HOSTS and request.query_params.get("embed") != "agent":
     q = request.url.query
-    return RedirectResponse(f"{SITE_URL}/demo-bot" + ("?" + q if q else ""), status_code=301)
+    return RedirectResponse(f"{SITE_URL}/chat" + ("?" + q if q else ""), status_code=301)
   return FileResponse(INDEX, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/demo-bot")
 def demo_bot():
-  """The sandbox page: this chat with its banner, calling this API at CHAT_PUBLIC_URL."""
-  html = INDEX.read_text().replace("</head>", SANDBOX_HEAD % json.dumps(CHAT_PUBLIC_URL) + "</head>", 1)
+  """arbitapi.com/chat: this chat, calling this API at CHAT_PUBLIC_URL."""
+  html = INDEX.read_text().replace("</head>", PAGE_HEAD % json.dumps(CHAT_PUBLIC_URL) + "</head>", 1)
   return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
@@ -316,7 +314,7 @@ async def chat(request: Request):
   kind = await key_kind(api_key)
   is_trial = kind == "chat_trial"
   use_agent = body.get("agent") is True and not during
-  web = use_agent and body.get("web") is True  # the chat page's "Enable web agent" (flat 3 credits a task)
+  web = use_agent and body.get("web") is True  # the web agent (flat 3 credits a task); the chat page no longer offers it
   if web and not trial.AGENT_EXEMPT_SECRET:
     return _error(503, "The web agent is not set up on this site yet.")
   if use_agent and kind != "agent":

@@ -12,15 +12,16 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Arbit">
 <meta property="og:title" content="Arbit Chat">
-<meta property="og:description" content="Talk to Llama 3.1 8B by typing or hands-free voice. Turn on the web agent and it searches and reads pages to answer. Free credits to start.">
-<meta property="og:url" content="https://chat.arbitapi.com/">
+<meta property="og:description" content="Talk to Llama 3.1 8B by typing or hands-free voice. Pick a voice, set how it answers, and pick up past chats. Free credits to start.">
+<link rel="canonical" href="https://arbitapi.com/chat">
+<meta property="og:url" content="https://arbitapi.com/chat">
 <meta property="og:image" content="https://arbitapi.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Arbit: a browser agent for everyone">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Arbit Chat">
-<meta name="twitter:description" content="Talk to Llama 3.1 8B by typing or hands-free voice. Turn on the web agent and it searches and reads pages to answer. Free credits to start.">
+<meta name="twitter:description" content="Talk to Llama 3.1 8B by typing or hands-free voice. Pick a voice, set how it answers, and pick up past chats. Free credits to start.">
 <meta name="twitter:image" content="https://arbitapi.com/og.png">
 <style>
   :root{--bg:#0f1115;--panel:#171a21;--panel2:#151924;--line:#262b36;--text:#e6e8ee;--muted:#8b93a7;--acc:#7c9cff;--acc2:#5eead4;--bad:#f87171}
@@ -33,22 +34,8 @@
   .logo i{width:22px;height:22px;background:url(/favicon.svg) center/contain no-repeat;display:inline-block}
   header h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
   header h1 span{font-size:15px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:4px}
-  header nav{margin-left:auto;display:flex;align-items:center;gap:18px;font-size:13px}
-  header nav a{color:var(--muted);text-decoration:none}
-  header nav a:hover,header nav a.on{color:var(--text)}
   aside .legal{font-size:12px;color:var(--muted)}
   aside .legal a{color:var(--muted)}
-  /* Agent ▾: the Agent page and its API docs (same menu on arbitapi.com, the agent and chat) */
-  header nav .dd { position:relative; display:inline-flex; align-items:center; }
-  header nav .dd > a::after { content:""; display:inline-block; margin-left:5px; border:4px solid transparent; border-top-color:currentColor; border-bottom:0; vertical-align:2px; }
-  header nav .ddm { display:none; position:absolute; top:100%; left:-12px; padding-top:10px; z-index:60; }
-  header nav .dd:hover .ddm, header nav .dd:focus-within .ddm, header nav .dd.open .ddm { display:block; }
-  header nav .ddm div { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:6px; min-width:170px; box-shadow:0 10px 30px rgba(0,0,0,.4); }
-  header nav .ddm a { display:block; padding:8px 10px; border-radius:6px; white-space:nowrap; }
-  header nav .ddm a:hover { background:var(--bg); }
-  header nav .ddm small { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
-  header nav a.credchip{color:var(--text);border:1px solid var(--line);border-radius:999px;padding:3px 11px;font-weight:600;font-variant-numeric:tabular-nums}
-  header nav a.credchip.low{border-color:#f87171;color:#f87171}
   [hidden]{display:none !important}
   main{flex:1;min-height:0;display:grid;grid-template-columns:320px 1fr}
   aside{border-right:1px solid var(--line);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:16px}
@@ -73,10 +60,6 @@
   .composer-top{max-width:780px;margin:0 auto 8px;display:flex;justify-content:flex-end}
   .newchat{width:auto;padding:6px 12px;font-size:13px;color:var(--acc);border-color:#2f3a66}
   .composer-top{gap:8px;align-items:center}
-  .agenttog{display:flex;align-items:center;gap:8px;width:auto;padding:5px 10px 5px 8px;font-size:13px;color:var(--muted)}
-  .agenttog:not(.on){margin-right:auto}
-  .agenttog .sw{width:28px;height:16px;border-radius:9px;background:var(--line);position:relative;transition:background .15s}
-  .agenttog .sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#cfd6e6;transition:left .15s}
   .agentopts{display:flex;align-items:center;gap:14px;font-size:13px;margin-right:auto;flex-wrap:wrap}
   .agentopts[hidden]{display:none}
   .agentopts a{color:var(--acc);text-decoration:none}
@@ -86,29 +69,17 @@
   .stealthtog .dim{color:var(--muted)}
   @media (max-width:600px){
     .composer-top{flex-wrap:wrap;row-gap:8px}
-    .agenttog{margin-right:auto}
     .agentopts{order:3;flex-basis:100%;margin-right:0;justify-content:space-between;gap:8px;font-size:12.5px}
     .newchat{white-space:nowrap}
   }
   /* ?embed=agent: the talk panel under Arbit Agent's browser view. Only the conversation and the composer show. */
-  html.embed header,html.embed #aside,html.embed #examples,html.embed .agenttog,html.embed #agentOpts,html.embed #newChat{display:none!important}
+  html.embed header,html.embed #aside,html.embed #examples,html.embed #agentOpts,html.embed #newChat{display:none!important}
   html.embed main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr)}
   html.embed .composer-top:empty,html.embed .composer-top{margin-bottom:0}
   html.embed .agentcard img{display:none!important}
   .coach{position:fixed;z-index:90;max-width:300px;background:var(--panel);border:1px solid var(--acc);border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.5)}
   .coach::after{content:"";position:absolute;right:14px;bottom:-7px;width:12px;height:12px;background:var(--panel);border-right:1px solid var(--acc);border-bottom:1px solid var(--acc);transform:rotate(45deg)}
   .coach button{margin-top:10px;width:auto;padding:5px 12px;font-size:13px}
-  .agenttog .beta{font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--acc);border:1px solid #2f3a66;border-radius:6px;padding:1px 5px}
-  .agenttog.on{color:var(--text);border-color:#2f3a66}
-  .agenttog:not(.on){margin-right:auto}
-  .agenttog.on{margin-right:auto}
-  .webnote{max-width:780px;margin:0 auto 8px;font-size:12.5px;color:var(--muted)}
-  .webnote[hidden]{display:none}
-  .webnote a{color:var(--acc);text-decoration:none}
-  .webnote a:hover{text-decoration:underline}
-  html.embed #webBtn,html.embed #webNote{display:none!important}
-  .agenttog.on .sw{background:var(--acc)}
-  .agenttog.on .sw::after{left:14px;background:#0b0d12}
   .agentcard{border:1px solid #2f3a66;background:#121a2e;border-radius:10px;padding:10px 12px;margin-bottom:8px;font-size:13px}
   .agentcard .ah{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
   .agentcard .ah b{color:var(--acc);font-weight:600}
@@ -258,34 +229,34 @@
     #system{height:80px}
     aside.collapsed .collapsible{display:none}
     .model{display:none}
-    header nav .hide-sm{display:none}
     header h1 span{display:none}
     header h1{display:none}
     header{gap:10px;padding-left:14px;padding-right:14px}
-    header nav{gap:11px}
   }
   @media (min-width:861px){#toggleSettings{display:none}}
   .keyshow { display:flex; align-items:center; gap:8px; border:1px solid var(--line, #333); border-radius:8px; padding:8px 8px 8px 12px; margin:4px 0; }
   .keyshow code { flex:1; min-width:0; overflow-wrap:anywhere; font:13px ui-monospace,SFMono-Regular,Menlo,monospace; user-select:all; }
   .keyshow button { margin:0; padding:6px 12px; width:auto; }
   .keynote { font-size:12px; opacity:.75; margin:4px 0 10px; }
-  /* Arbit Live Demo Sandbox (arbitapi.com/demo-bot): the server's /demo-bot route turns the banner on */
-  .sandbox-banner{display:none;padding:7px 16px;text-align:center;font-size:12.5px;line-height:1.45;color:#a7b0c6;background:#11131c;border-bottom:1px solid #262a3a}
-  .sandbox-banner b{color:#e6e8ee;font-weight:600}
-  html.embed .sandbox-banner{display:none!important}
+  /* the nav bar: the same links, order and look on every Arbit page */
+  header nav { margin-left:auto; display:flex; align-items:center; gap:18px; font-size:13px; }
+  header nav .navlinks { display:flex; align-items:center; gap:18px; }
+  header nav a { color:var(--muted); text-decoration:none; white-space:nowrap; }
+  header nav a:hover, header nav a.on { color:var(--text); }
+  header nav a.signin { color:var(--text); border:1px solid rgba(255,255,255,.18); border-radius:999px; padding:4px 11px; font-weight:600; font-variant-numeric:tabular-nums; }
+  header nav a.signin:hover { border-color:var(--muted); }
+  @media (max-width:820px) {  /* the links get a row of their own, which scrolls sideways when it is too long */
+    header { flex-wrap:wrap; gap:10px 12px; } header nav { display:contents; } header nav a.signin { margin-left:auto; }
+    header nav .navlinks { order:3; width:100%; overflow-x:auto; scrollbar-width:none; } header nav .navlinks::-webkit-scrollbar { display:none; }
+  }
+  header nav a.signin.low { border-color:#f87171; color:#f87171; }
 </style>
 </head>
 <body>
-<div class="sandbox-banner" role="note"><b>Arbit Live Demo Sandbox</b> — Target environment used by Arbit Agent to demonstrate autonomous account registration, trial signup, and multi-turn AI-to-AI chat.</div>
 <header>
   <a class="logo" href="https://arbitapi.com/"><i></i>Arbit</a>
-  <h1>Demo Bot <span>— Talk to Llama 3.1 8B</span></h1>
-  <nav>
-    <a href="https://arbitapi.com/">Home</a>
-    <span class="dd"><a id="agentlink" href="https://arbitapi.com/" aria-haspopup="true">Agent</a><span class="ddm"><div><a id="agentlink2" href="https://arbitapi.com/">Agent<small>Run tasks in a browser</small></a><a id="apilink" href="https://agent.arbitapi.com/developers">Agent API<small>Docs for your own code</small></a></div></span></span>
-    <a href="https://arbitapi.com/pricing/">Pricing</a>
-    <a class="credchip" id="credchip" href="#" title="Sign in, see your Arbit credits (shared with Arbit Agent) and buy more">Sign in</a>
-  </nav>
+  <h1>Arbit Chat <span>— Talk to Llama 3.1 8B</span></h1>
+  <nav><span class="navlinks"><a href="https://arbitapi.com/">Home</a><a href="https://agent.arbitapi.com/app" data-nav="agent">Agent</a><a class="on" href="https://arbitapi.com/chat" data-nav="chat">Arbit Chat</a><a href="https://agent.arbitapi.com/developers" data-nav="api">API &amp; MCP</a><a href="https://arbitapi.com/benchmarks/">Benchmarks</a><a href="https://arbitapi.com/pricing/">Pricing</a></span><a class="signin" id="credchip" href="#" title="Your Arbit account and credits, shared with Arbit Agent">Sign in</a></nav>
 </header>
 <main>
   <aside id="aside">
@@ -334,8 +305,7 @@
       </div>
     </div>
     <div class="composer">
-      <div class="composer-top"><button class="ghost agenttog" id="webBtn" type="button" aria-pressed="false" title="Let Arbit Chat search the web and read pages to answer"><span class="sw"></span>Enable web agent</button><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
-      <div class="webnote" id="webNote" hidden>Want your chat to do more, like book flights, manage your calendar or do anything else online? <a id="agentMore" href="https://agent.arbitapi.com/" target="_blank" rel="noopener">Click here to use Arbit Agent with Chat mode enabled.</a></div>
+      <div class="composer-top"><input type="checkbox" id="stealthBox" hidden><button class="ghost newchat" id="newChat" type="button">+ New chat</button></div>
       <div class="banner" id="keyBanner"><a href="#" id="bannerLogin">Log in with your API key</a> to start chatting.</div>
       <div class="queued" id="queued" hidden><span></span><button type="button" class="ghost small" id="queuedX" title="Cancel the follow-up">&times;</button></div>
       <div class="formrow"><div class="sessbox" id="sessBox" hidden><div class="stxt" id="sessTxt"></div><div class="sbtn"><button class="ghost small" id="sessFresh" type="button" title="Stops this session's running tasks; your next task starts a new session. This one stays in History.">Start fresh</button><button class="ghost small" id="sessEnd" type="button" title="Close this session's browser">End session</button></div></div>
@@ -352,6 +322,7 @@
     </div>
   </section>
 </main>
+<script src="https://agent.arbitapi.com/account.js"></script>
 <script>
 // On arbitapi.com/demo-bot the page comes through the site's proxy and its API stays on chat.arbitapi.com
 // (window.ARBIT_CHAT_API, set by the /demo-bot route): calls to /api/... go there.
@@ -620,7 +591,7 @@ async function submit() {
 }
 
 // The agent, two ways. In Arbit Agent's Chat mode (?embed=agent) this page is the panel under the agent's browser
-// view: tasks show there and the agent charges its steps at agent rates. On the chat page, "Enable web agent" lets
+// view: tasks show there and the agent charges its steps at agent rates. The API also lets
 // the model search the web and read pages (Standard browser, at most 10 steps, no live view): 0.1 credit for a
 // message that doesn't use it, 3 for one that does. Either way its steps show in a card above the reply, and one
 // agent session per chat lets follow-ups continue it.
@@ -641,28 +612,7 @@ function upNames(err = "") {
 const arbitKey = () => /^(akc|trial)-/.test(getKey()) && (EMBED || !isTrial());
 function setAgent(on) {
   agentOn = on;
-  if (!EMBED) {
-    localStorage.setItem(LS.agent, on ? "1" : "0");
-    const b = $("webBtn"); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
-    $("webNote").hidden = !on;
-    $("agentMore").href = "https://arbitapi.com/" + (on && getKey() ? "#k=" + encodeURIComponent(getKey()) + "&chat=1" : "");
-  }
-  input.placeholder = !on ? "Message Arbit Chat" : EMBED ? "Message, or give it a web task" : "Ask anything; it can search the web";
-}
-if (!EMBED) {
-  setTimeout(() => setAgent(localStorage.getItem(LS.agent) === "1" && arbitKey()), 0);  // isTrial is defined further down
-  $("webBtn").onclick = () => {
-    if (agentOn) { setAgent(false); return; }
-    if (!getKey()) { loginWindow(true); return; }
-    if (!arbitKey()) {
-      showModal("Web agent", "The web agent runs on Arbit credits, so it needs an Arbit key. Log in with one, or buy credits on Arbit Agent.");
-      return;
-    }
-    showModal("Enable the web agent?", `Arbit Chat can then search the web and read pages to answer you, with links to its sources. It searches by default for questions about facts, news, prices and anything current.<br><br>
-      <b>Billing:</b> 0.1 credit for a message that doesn't use the web agent, 3 credits for one that does (up to 10 browser steps).<br><br>
-      It asks you first before it buys, books, sends or submits anything.<br><br><button class="btn opt" id="webGo" type="button">Enable</button>`);
-    $("webGo").onclick = () => { setAgent(true); closeModal(); input.focus(); };
-  };
+  input.placeholder = on ? "Message, or give it a web task" : "Message Arbit Chat";
 }
 if (EMBED) {
   // Arbit Agent sends its browser choice (Standard or Stealth) and its current session; tasks run in that session
@@ -1633,12 +1583,11 @@ function loginState() {
   b.classList.toggle("in", !!k);
   // credits in the header, and the Agent link logs you in there with the same key
   const chip = $("credchip");
-  chip.textContent = !c ? (k && !t ? "Account" : "Sign in")
+  chip.textContent = !c ? (k ? "Account" : "Sign in")
     : acct.credits_left < 0 ? `${fmtC(-acct.credits_left)} overage` : `${fmtC(acct.credits_left)} credits`;
   chip.classList.toggle("low", c && acct.credits_left < 10 && !(acct.overage || {}).enabled);
   const kf = c && SHARED_KEY.test(k) ? "#k=" + encodeURIComponent(k) : "";
-  $("agentlink").href = $("agentlink2").href = "https://arbitapi.com/" + kf;
-  $("apilink").href = "https://agent.arbitapi.com/developers" + kf;
+  for (const a of document.querySelectorAll('[data-nav="agent"],[data-nav="api"]')) a.href = a.href.split("#")[0] + kf;
   const banner = $("keyBanner");
   banner.classList.toggle("show", !k || t || (c && acct.credits_left < 10 && !(acct.overage || {}).enabled));
   banner.innerHTML = c
@@ -1799,7 +1748,14 @@ $("loginBtn").addEventListener("click", () => loginWindow());
 $("trialBtn").addEventListener("click", () => startTrial($("trialBtn"), !!input.value.trim()));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 loginState();
-$("credchip").onclick = (e) => { e.preventDefault(); loginWindow(); };
+// Account: the pop-up every Arbit page shares (account.js, from the agent site). Keys only this chat knows (API.market)
+// have no Arbit account: they keep the window here.
+$("credchip").onclick = (e) => {
+  e.preventDefault();
+  if (!SHARED_KEY.test(getKey()) || !window.ArbitAccount) { loginWindow(); return; }
+  closeModal();
+  ArbitAccount.open({key: getKey(), buy: () => buyWindow(), changeKey: () => loginWindow(), changed: () => refreshTrial(true), logOut: () => { markOut(); logOut(); }});
+};
 refreshTrial().then(checkoutReturn);
 
 // Quick Guide: dims the page, outlines one element at a time and explains it. Hidden elements are skipped.
@@ -1809,10 +1765,9 @@ const TOUR = [
   ["system", "3. Fine-tune the system prompt", "These are the instructions the assistant follows for the whole chat. Edit them freely; your changes are saved."],
   ["pills", "4. Try an example", "Click a card to send a ready-made prompt with the matching role."],
   ["form", "5. Send a message", "Type here and press Enter to send, or Shift+Enter for a new line. Replies stream in live; the button turns into Stop while it writes. Press the mic to speak your message, the speaker to have replies read aloud, and the headset for a hands-free conversation. Hold the mic, or Space on a keyboard, to talk: letting go sends, and it interrupts a reply."],
-  ["webBtn", "6. Web agent", "Turn this on and Arbit Chat searches the web and reads pages to answer, with links to its sources. 0.1 credit a message, 3 when it uses the web agent."],
-  ["voiceSel", "7. Pick a voice", "Choose the Arbit voice that reads replies aloud and its speed; Preview plays a sample. Voice runs on Arbit's own servers and needs an Arbit key; Browser voice fallback (off by default) lets your browser's speech take over when it can't."],
-  ["histList", "8. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
-  ["newChat", "9. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
+  ["voiceSel", "6. Pick a voice", "Choose the Arbit voice that reads replies aloud and its speed; Preview plays a sample. Voice runs on Arbit's own servers and needs an Arbit key; Browser voice fallback (off by default) lets your browser's speech take over when it can't."],
+  ["histList", "7. History", "Your chats are saved in this browser. Click one to pick it up where you left off, or hover and press × to delete it."],
+  ["newChat", "8. Start over", "New chat starts a fresh conversation; the last one stays in History. Your key, role and system prompt stay."]
 ];
 let tourAt = -1;
 const tourEl = (i) => { const e = $(TOUR[i][0]); return e && e.offsetParent !== null ? e : null; };
@@ -1859,12 +1814,6 @@ addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") tourShow(tourAt - 1, -1);
 }, true);
 addEventListener("resize", () => { if (tourAt >= 0) tourShow(tourAt); });
-// Agent ▾ on touch screens: the first tap opens the menu, a tap elsewhere closes it
-document.querySelectorAll('header nav .dd > a').forEach(a => a.addEventListener('click', e => {
-  const dd = a.parentNode;
-  if (matchMedia('(hover: none)').matches && !dd.classList.contains('open')) { e.preventDefault(); dd.classList.add('open'); }
-}));
-document.addEventListener('click', e => document.querySelectorAll('header nav .dd.open').forEach(d => d.contains(e.target) || d.classList.remove('open')));
 </script>
 </body>
 </html>
