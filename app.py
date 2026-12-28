@@ -9,12 +9,13 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 
 import agentchat
 import history
 import trial
 import voice
+import webpages
 
 API_BASE_URL = (os.environ.get("API_BASE_URL") or "https://api.market").strip()
 MODEL_NAME = (os.environ.get("MODEL_NAME") or "llama-3.1-8b").strip()
@@ -131,14 +132,13 @@ def index(request: Request):
   if (request.url.hostname or "").lower() in REDIRECT_HOSTS and request.query_params.get("embed") != "agent":
     q = request.url.query
     return RedirectResponse(f"{SITE_URL}/chat" + ("?" + q if q else ""), status_code=301)
-  return FileResponse(INDEX, headers={"Cache-Control": "no-cache"})
+  return webpages.page(request, INDEX)
 
 
 @app.get("/demo-bot")
-def demo_bot():
+def demo_bot(request: Request):
   """arbitapi.com/chat: this chat, calling this API at CHAT_PUBLIC_URL."""
-  html = INDEX.read_text().replace("</head>", PAGE_HEAD % json.dumps(CHAT_PUBLIC_URL) + "</head>", 1)
-  return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+  return webpages.page(request, INDEX, head=PAGE_HEAD % json.dumps(CHAT_PUBLIC_URL))
 
 
 _ICONS = {"favicon.ico": "image/x-icon", "favicon.svg": "image/svg+xml", "apple-touch-icon.png": "image/png"}
