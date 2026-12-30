@@ -253,13 +253,16 @@
   }
   @media (max-width:480px) { body > header .navlinks { gap:6px; justify-content:space-between; } body > header .navlinks a { font-size:12px; letter-spacing:-.01em; } }  /* phones: every link fits */
   @media (max-width:374px) { body > header { padding:12px; } body > header .navlinks { gap:4px; } body > header .navlinks a { font-size:11.5px; } }
+  /* this page only: the api.market link after the title, on a line of its own where the row is too narrow for it */
+  body > header h1 a.demo { color:var(--acc); text-decoration:none; } body > header h1 a.demo:hover { text-decoration:underline; }
+  @media (min-width:1101px) and (max-width:1320px) { body > header h1 span { display:inline-block; vertical-align:middle; line-height:1.3; } body > header h1 a.demo { display:block; font-size:13px; } }
   body > header nav a.signin.low { border-color:#f87171; color:#f87171; }
 </style>
 </head>
 <body>
 <header>
   <a class="logo" href="https://arbitapi.com/"><i></i>Arbit</a>
-  <h1>Arbit Chat <span>— Talk to Llama 3.1 8B</span></h1>
+  <h1>Chat <span>— Talk to Llama 3.1 8B <a class="demo" href="https://api.market/store/arbit-ai-api/llama" target="_blank" rel="noopener">(Demo of our llama api on api.market)</a></span></h1>
   <nav><span class="navlinks"><a href="https://arbitapi.com/">Home</a><a href="https://agent.arbitapi.com/app" data-nav="agent">Agent</a><a class="on" href="https://arbitapi.com/chat" data-nav="chat">Arbit Chat</a><a href="https://agent.arbitapi.com/developers" data-nav="api">API &amp; MCP</a><a href="https://arbitapi.com/benchmarks/">Benchmarks</a><a href="https://arbitapi.com/pricing/">Pricing</a></span><a class="signin" id="credchip" href="#" title="Your Arbit account and credits, shared with Arbit Agent">Sign in</a></nav>
 </header>
 <main>
