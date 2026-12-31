@@ -12,6 +12,8 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 TRIAL_CREDITS = max(1, int(os.getenv("TRIAL_CREDITS", "5")))
 TRIAL_HOURS = max(1, int(os.getenv("TRIAL_HOURS", "72")))
 TRIALS_PER_IP = max(1, int(os.getenv("TRIALS_PER_IP", "1")))
+# the same for the agent's addresses (exempt() below): more than one, not any number, because a task can farm keys too
+TRIALS_PER_EXEMPT_IP = max(1, int(os.getenv("TRIALS_PER_EXEMPT_IP", "3")))
 TRIAL_RETENTION_DAYS = max(1, int(os.getenv("TRIAL_RETENTION_DAYS", "30")))
 PREFIX = "trial-"
 # The Arbit browser agent's Standard browser runs in a Railway datacenter, so every agent task that opens this chat
@@ -128,7 +130,7 @@ async def mint(request) -> dict:
     used = await c.fetchval(
         "SELECT count(*) FROM chat_trial_keys WHERE ip_hash = $1 AND created > now() - make_interval(hours => $2)",
         ip, TRIAL_HOURS)
-    if used >= TRIALS_PER_IP and not exempt(raw_ip):
+    if used >= (TRIALS_PER_EXEMPT_IP if exempt(raw_ip) else TRIALS_PER_IP):
       raise TrialError(429, "trial_ip_used",
                        f"A 5 Credit Trial was already used on this network in the last {TRIAL_HOURS} hours.")
     await c.execute("INSERT INTO chat_trial_keys (key_hash, ip_hash) VALUES ($1, $2)", _h(key), ip)

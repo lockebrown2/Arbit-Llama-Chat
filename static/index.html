@@ -1676,8 +1676,10 @@ async function startTrial(btn, thenSend = false) {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Starting your trial…";
   // the shared free trial comes from the agent (the same key and credits work there)
-  const r = await fetch(cfg.trial.agent_url + "/api/trial", {method: "POST"}).catch(() => null);
-  const j = r ? await r.json().catch(() => ({})) : {};
+  let body = "{}", failed = "";  // the human check, when the agent asks for one (account.js)
+  try { if (window.ArbitAccount && ArbitAccount.trialBody) body = await ArbitAccount.trialBody(); } catch (e) { failed = e.message; }
+  const r = failed ? null : await fetch(cfg.trial.agent_url + "/api/trial", {method: "POST", headers: {"Content-Type": "application/json"}, body}).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {error: failed};
   if (j.detail) { j.code = j.detail.code; j.error = j.detail.message || j.detail; }
   if (r && r.ok && j.key) {
     saveKey(j.key); trialLeft = null; acct = {kind: "trial", credits_left: j.credits}; loginState(); closeModal();
