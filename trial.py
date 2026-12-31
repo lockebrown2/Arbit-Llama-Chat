@@ -12,8 +12,8 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 TRIAL_CREDITS = max(1, int(os.getenv("TRIAL_CREDITS", "5")))
 TRIAL_HOURS = max(1, int(os.getenv("TRIAL_HOURS", "72")))
 TRIALS_PER_IP = max(1, int(os.getenv("TRIALS_PER_IP", "1")))
-# the same for the agent's addresses (exempt() below): more than one, not any number, because a task can farm keys too
-TRIALS_PER_EXEMPT_IP = max(1, int(os.getenv("TRIALS_PER_EXEMPT_IP", "3")))
+# the same for the agent's addresses (exempt() below); raise it to let more of its tasks start a trial here
+TRIALS_PER_EXEMPT_IP = max(1, int(os.getenv("TRIALS_PER_EXEMPT_IP", "1")))
 TRIAL_RETENTION_DAYS = max(1, int(os.getenv("TRIAL_RETENTION_DAYS", "30")))
 PREFIX = "trial-"
 # The Arbit browser agent's Standard browser runs in a Railway datacenter, so every agent task that opens this chat
