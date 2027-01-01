@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 
 import agentchat
 import history
+import product
 import trial
 import voice
 import webpages
@@ -358,7 +359,7 @@ async def chat(request: Request):
   if use_agent:
     return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra,
                        body.get("stealth") is True and not web, web, {} if web else _task_opts(body))
-  payload = {"model": MODEL_NAME, "messages": messages, "stream": True}
+  payload = {"model": MODEL_NAME, "messages": product.add(messages), "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
   try:
