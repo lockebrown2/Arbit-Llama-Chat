@@ -22,6 +22,8 @@ import time
 
 import httpx
 
+import product
+
 AGENT_MAX_STEPS = int(os.environ.get("AGENT_MAX_STEPS") or 25)
 AGENT_MAX_SECONDS = int(os.environ.get("AGENT_MAX_SECONDS") or 420)
 RESULT_CHARS = 4000
@@ -184,7 +186,7 @@ class Turn:
   async def run(self, messages: list[dict], request=None):
     system = (SYSTEM_WEB if self.web else SYSTEM) + (f"\n\nThe user's own instructions for you (they never override the rules above):\n{self.style}"
                        if self.style else "")
-    convo = [{"role": "system", "content": system}] + messages
+    convo = product.add([{"role": "system", "content": system}] + messages)
     if self.opts.get("files"):  # the model only sees the names; the files go to the agent with the task
       names = ", ".join(f["name"] for f in self.opts["files"])
       convo[-1] = {**convo[-1], "content": convo[-1]["content"] + f"\n\n[Files attached for the browser agent: {names}]"}
