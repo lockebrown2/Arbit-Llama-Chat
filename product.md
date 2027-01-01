@@ -28,6 +28,14 @@ Pack: price, credits, tasks at once
 - Commercial: $500 a month, 100,000 credits a month, 120. Unused credits roll over up to 150,000. Includes 20 GB stealth bandwidth, dedicated support. Overage $44.99 per 10,000 credits, $40 per 5 GB. Cancel any time, credits stay.
 Bought credits never expire. Purchases are not refunded. No account needed: your key is your account, keep it private.
 
+## Enterprise and custom plans
+Enterprise and bespoke plans can be tailored to a client's needs. Contact contact@arbitapi.com.
+- Proxy bandwidth, concurrency, latency and privacy can all be tailored.
+- Pricing model to suit: per call, per token, per step and more.
+- White-glove on-prem solutions for organizations that want the highest level of data privacy.
+- Shared persistent memory, on request.
+Enterprise prices are quoted per client; don't state one.
+
 ## Llama 3.1 8B API (sold on API.market)
 https://api.market/store/arbit-ai-api/llama . OpenAI-compatible, billed per call, not per token. API.market's terms and refunds apply.
 - Free: $0, 100 calls, 10 per second
