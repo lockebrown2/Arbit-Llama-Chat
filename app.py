@@ -359,7 +359,7 @@ async def chat(request: Request):
   if use_agent:
     return _agent_turn(request, api_key, headers, messages, body.get("session_id"), refund_token, extra,
                        body.get("stealth") is True and not web, web, {} if web else _task_opts(body))
-  payload = {"model": MODEL_NAME, "messages": product.add(messages), "stream": True}
+  payload = {"model": MODEL_NAME, "messages": product.add(messages, "" if during else product.NO_BROWSER), "stream": True}
 
   client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))
   try:
